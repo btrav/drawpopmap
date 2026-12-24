@@ -10,7 +10,7 @@ import { TileCache } from "./count/cache";
 import { countAnywhere, GRID_SIZE, peopledTiles, toGrid, type Grid } from "./count/count";
 import { openDataAt } from "./count/data";
 import { drawCircle, drawOnce, LINE } from "./draw";
-import { largestLoop } from "./loop";
+import { readLink, tidyCircle, tidyRing, writeLink, type Shape } from "./link";
 
 // Without this, the production build leaves out the file that MapLibre loads tiles with.
 setWorkerUrl(workerUrl);
@@ -25,11 +25,15 @@ const unitSelect = find<HTMLSelectElement>("#unit");
 const result = find("#result");
 const headline = find("#headline");
 const detail = find("#detail");
+const sharing = find("#sharing");
+const shareButton = find<HTMLButtonElement>("#share");
+const shared = find("#shared");
 
 function show(title: string, text = ""): void {
   headline.textContent = title;
   detail.textContent = text;
   result.hidden = false;
+  sharing.hidden = true;
 }
 
 const unit = () => unitSelect.value as Unit;
@@ -47,6 +51,7 @@ const { bounds, onlyCounts } = DATA_SET;
 const [west, south, east, north] = bounds;
 
 interface Data {
+  version: string;
   grid: Grid;
   tiles: TileCache;
 }
@@ -55,7 +60,7 @@ let dataRequest: Promise<Data> | undefined;
 
 function loadData(): Promise<Data> {
   dataRequest ??= openDataAt(new URL(DATA_URL, location.href))
-    .then(({ grid, loadTile }) => (data = { grid, tiles: new TileCache(loadTile, KEPT_TILES) }))
+    .then(({ version, grid, loadTile }) => (data = { version, grid, tiles: new TileCache(loadTile, KEPT_TILES) }))
     .catch((error: unknown) => {
       dataRequest = undefined; // Let the next shape try again.
       throw error;
@@ -82,12 +87,32 @@ function loadEarly(): (line: Point[]) => void {
   };
 }
 
+/** A shape's outline, or nothing if it is a circle that would reach a pole. */
+const outlineOf = (shape: Shape) => ("ring" in shape ? pairs(shape.ring) : circleOutline(shape.circle));
+
+/** The west, south, east and north edges of an outline. */
+function edges(outline: Point[]): [number, number, number, number] {
+  const lngs = outline.map(([lng]) => lng);
+  const lats = outline.map(([, lat]) => lat);
+  return [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)];
+}
+
+/** Room to leave around a shape. The buttons and result cover the bottom of a phone's screen. */
+function shapePadding() {
+  return innerWidth < 800 ? { top: 40, left: 40, right: 40, bottom: innerHeight * 0.5 } : 80;
+}
+
+/** Change what follows "#" in the address without adding a step to the Back button. */
+const setLink = (link: string) => history.replaceState(null, "", location.pathname + location.search + link);
+
 function start(): void {
+  const linked = readLink(location.hash);
   const map = new Map({
     container: "map",
     style: BASE_STYLE_URL,
-    bounds,
-    fitBoundsOptions: { padding: 24 },
+    ...(linked
+      ? { bounds: edges(outlineOf(linked.shape)!), fitBoundsOptions: { padding: shapePadding(), maxZoom: 17 } }
+      : { bounds, fitBoundsOptions: { padding: 24 } }),
   });
   map.addControl(new NavigationControl({ showCompass: false }));
 
@@ -127,25 +152,36 @@ function start(): void {
     stopDrawing?.();
     stopDrawing = circleCenter = undefined;
     setShape();
-    const hadFocus = radiusForm.contains(document.activeElement) || document.activeElement === clearButton;
+    setLink("");
+    const hadFocus = [radiusForm, sharing, clearButton].some((part) => part.contains(document.activeElement));
     result.hidden = radiusForm.hidden = true;
     setDrawing(false);
     clearButton.hidden = true;
     if (hadFocus) drawButton.focus(); // Hiding what has focus would lose a keyboard user's place.
   };
 
-  /** Show a finished shape and count the people in it. */
-  const count = async (outline: Point[], intro: string) => {
+  /**
+   * Show a finished shape and count the people in it. `linkVersion` is the version of the data
+   * that a link was made with.
+   */
+  const count = async (shape: Shape, outline: Point[], linkVersion?: string) => {
+    let intro = "";
+    if ("circle" in shape) {
+      const { radius, unit } = shape.circle;
+      const units = unit === "miles" && radius === 1 ? "mile" : unit;
+      intro = `Within ${radius.toLocaleString("en-US")} ${units} of the center. `;
+    }
     setShape({
       type: "Feature",
       properties: {},
       geometry: { type: "Polygon", coordinates: [[...outline, outline[0]!]] },
     });
     setDrawing(false);
+    if (linkVersion === undefined) setLink(""); // The address may still hold the last circle.
     const mine = ++latest;
     show("Counting…");
     try {
-      const { grid, tiles } = await loadData();
+      const { version, grid, tiles } = await loadData();
       const loadTile = (x: number, y: number) => tiles.get(x, y);
       const ring = outline.flatMap(([lng, lat]) => toGrid(lng, lat));
       const { population, low, high } = await countAnywhere(ring, grid, loadTile, MAX_TILES);
@@ -159,8 +195,14 @@ function start(): void {
           (highest > lowest
             ? `Between ${lowest.toLocaleString("en-US")} and ${highest.toLocaleString("en-US")}, depending on where people live in the blocks your line cuts through.`
             : "") +
-          (onlyCounts && outside ? ` Only ${onlyCounts} is counted so far.` : ""),
+          (onlyCounts && outside ? ` Only ${onlyCounts} is counted so far.` : "") +
+          (linkVersion !== undefined && linkVersion !== version
+            ? " The population data has changed since this link was made, so the number may have too."
+            : ""),
       );
+      setLink(writeLink(shape, version));
+      shared.textContent = "";
+      sharing.hidden = false;
     } catch (error) {
       if (mine !== latest) return;
       console.error(error);
@@ -169,32 +211,34 @@ function start(): void {
   };
 
   const countLine = (line: Point[] | undefined) => {
-    const ring = largestLoop((line ?? []).flatMap(([lng, lat]) => toGrid(lng, lat)));
     const pixel = GRID_SIZE / (512 * 2 ** map.getZoom()); // One screen pixel in grid units.
+    const ring = tidyRing((line ?? []).flatMap(([lng, lat]) => toGrid(lng, lat)), pixel);
     if (ring.length < 6 || Math.abs(signedArea(ring)) < 100 * pixel ** 2) {
       reset();
       show("That shape was too small", "Tap Draw a shape, then drag around an area in one stroke.");
       return;
     }
-    void count(pairs(ring), "");
+    void count({ ring }, pairs(ring));
   };
 
   /** Zoom to a circle if part of it is hidden or it is too small to see. */
   const bringIntoView = (outline: Point[]) => {
     const { clientWidth: width, clientHeight: height } = map.getContainer();
-    const seen = outline.map((point) => map.project(point));
+    // The map can be scrolled round the globe, so look at the nearest copy of the circle.
+    const [left0, , right0] = edges(outline);
+    const turns = Math.round((map.getCenter().lng - (left0 + right0) / 2) / 360);
+    const nearest = outline.map(([lng, lat]): Point => [lng + turns * 360, lat]);
+    const seen = nearest.map((point) => map.project(point));
     const xs = seen.map(({ x }) => x);
     const ys = seen.map(({ y }) => y);
     const [left, right] = [Math.min(...xs), Math.max(...xs)];
     const [top, bottom] = [Math.min(...ys), Math.max(...ys)];
     if (left >= 0 && right <= width && top >= 0 && bottom <= height && right - left > 40) return;
-    const corners = [map.unproject([left, bottom]), map.unproject([right, top])] as const;
-    // The buttons and result cover the bottom of a phone's screen.
-    const padding = width < 800 ? { top: 40, left: 40, right: 40, bottom: height * 0.5 } : 80;
-    map.fitBounds([corners[0], corners[1]], { padding });
+    map.fitBounds(edges(nearest), { padding: shapePadding() });
   };
 
-  const countCircle = (circle: Circle, typed: boolean) => {
+  const countCircle = (wanted: Circle, typed: boolean, linkVersion?: string) => {
+    const circle = tidyCircle(wanted);
     const outline = circleOutline(circle);
     if (!outline) {
       show("That circle is too big", "It would reach the North or South Pole. Try a smaller radius.");
@@ -204,8 +248,23 @@ function start(): void {
     radiusInput.value = String(circle.radius);
     radiusForm.hidden = false;
     if (typed) bringIntoView(outline);
-    const units = circle.unit === "miles" && circle.radius === 1 ? "mile" : circle.unit;
-    void count(outline, `Within ${circle.radius.toLocaleString("en-US")} ${units} of the center. `);
+    void count({ circle }, outline, linkVersion);
+  };
+
+  /** Show the shape in the address, if it has one. */
+  const openLink = (link: ReturnType<typeof readLink>) => {
+    if (!link) {
+      const damaged = location.hash.length > 1;
+      reset();
+      if (damaged) show("That link didn't work", "It may have been cut short. Ask for it again, or draw your own shape.");
+      return;
+    }
+    if ("ring" in link.shape) {
+      void count(link.shape, pairs(link.shape.ring), link.version);
+    } else {
+      unitSelect.value = link.shape.circle.unit;
+      countCircle(link.shape.circle, false, link.version);
+    }
   };
 
   const startDrawing = (title: string, text: string) => {
@@ -256,6 +315,36 @@ function start(): void {
     countCircle(circle, true);
   });
 
+  shareButton.addEventListener("click", async () => {
+    const url = location.href;
+    // Phones have a good share menu. On computers, copying is quicker.
+    if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+      try {
+        await navigator.share({ title: "DrawPopMap", text: `${headline.textContent} live in this area`, url });
+        return;
+      } catch (error) {
+        if ((error as Error).name === "AbortError") return; // They closed the menu.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      shared.textContent = "Link copied";
+    } catch {
+      shared.textContent = "Copy the link from the address bar";
+    }
+  });
+
+  // A link opened in a tab that already has the map. Changes made by setLink don't come here.
+  addEventListener("hashchange", () => {
+    if (!styleLoaded) return;
+    const { hash } = location;
+    const link = readLink(hash);
+    reset();
+    setLink(hash);
+    if (link) map.jumpTo(map.cameraForBounds(edges(outlineOf(link.shape)!), { padding: shapePadding(), maxZoom: 17 })!);
+    openLink(link);
+  });
+
   clearButton.addEventListener("click", reset);
   addEventListener("keydown", (event) => {
     if (event.key === "Escape" && stopDrawing) reset();
@@ -302,6 +391,7 @@ function start(): void {
       paint: { "line-color": LINE.color, "line-width": LINE.width },
     });
     drawButton.hidden = circleButton.hidden = false;
+    if (location.hash.length > 1) openLink(readLink(location.hash));
   });
 }
 

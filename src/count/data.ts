@@ -11,6 +11,8 @@ interface Manifest {
 }
 
 export interface Data {
+  /** Changes whenever any of the data does. */
+  version: string;
   grid: Grid;
   loadTile: LoadTile;
 }
@@ -21,7 +23,7 @@ export async function openData(
   openTiles: (name: string) => Source,
 ): Promise<Data> {
   const manifest = JSON.parse(new TextDecoder().decode(await readFile("manifest.json"))) as Manifest;
-  if (typeof manifest?.totals !== "string" || !Array.isArray(manifest.tiles)) {
+  if (typeof manifest?.version !== "string" || typeof manifest.totals !== "string" || !Array.isArray(manifest.tiles)) {
     throw new Error("The data manifest is damaged");
   }
   const grid = await readTotals(await readFile(manifest.totals));
@@ -41,7 +43,7 @@ export async function openData(
       throw error;
     }
   };
-  return { grid, loadTile };
+  return { version: manifest.version, grid, loadTile };
 }
 
 /** Open the data files in a folder on the web. */
