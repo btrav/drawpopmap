@@ -1,34 +1,192 @@
-import { Map, NavigationControl, setWorkerUrl } from "maplibre-gl";
+import type { Feature } from "geojson";
+import { Map, NavigationControl, setWorkerUrl, type GeoJSONSource } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { PMTiles } from "pmtiles";
 import "./style.css";
-import { BASE_STYLE_URL, OPENING_BOUNDS } from "./config";
+import { BASE_STYLE_URL, DATA_BOUNDS, DATA_URL, MAX_TILES } from "./config";
+import { signedArea } from "./count/area";
+import { countInside, GRID_SIZE, toGrid, type Grid } from "./count/count";
+import { ParallelSource } from "./count/source";
+import { drawOnce } from "./draw";
+import { largestLoop } from "./loop";
 
 // Without this, the production build leaves out the file that MapLibre loads tiles with.
 setWorkerUrl(workerUrl);
 
-function showNotice(message: string): void {
-  const notice = document.querySelector<HTMLElement>("#notice")!;
-  notice.textContent = message;
-  notice.hidden = false;
+const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+const drawButton = find<HTMLButtonElement>("#draw");
+const clearButton = find<HTMLButtonElement>("#clear");
+const result = find("#result");
+const headline = find("#headline");
+const detail = find("#detail");
+
+function show(title: string, text = ""): void {
+  headline.textContent = title;
+  detail.textContent = text;
+  result.hidden = false;
 }
 
-try {
+/** Grid units back to longitude and latitude. */
+function toLngLat(x: number, y: number): [number, number] {
+  const lat = Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / GRID_SIZE)));
+  return [(x / GRID_SIZE) * 360 - 180, (lat * 180) / Math.PI];
+}
+
+const pairs = (ring: number[]) =>
+  Array.from({ length: ring.length / 2 }, (_, i) => toLngLat(ring[i * 2]!, ring[i * 2 + 1]!));
+
+const [west, south, east, north] = DATA_BOUNDS;
+const tiles = new PMTiles(new ParallelSource(new URL(`${DATA_URL}.pmtiles`, location.href).href));
+let gridRequest: Promise<Grid> | undefined;
+
+function loadGrid(): Promise<Grid> {
+  gridRequest ??= fetch(`${DATA_URL}.sums.json`)
+    .then((response) => {
+      if (!response.ok) throw new Error(`Totals failed to load (${response.status})`);
+      return response.json() as Promise<Grid>;
+    })
+    .catch((error: unknown) => {
+      gridRequest = undefined; // Let the next shape try again.
+      throw error;
+    });
+  return gridRequest;
+}
+
+function start(): void {
   const map = new Map({
     container: "map",
     style: BASE_STYLE_URL,
-    bounds: [...OPENING_BOUNDS],
+    bounds: [...DATA_BOUNDS],
     fitBoundsOptions: { padding: 24 },
   });
   map.addControl(new NavigationControl({ showCompass: false }));
 
   let styleLoaded = false;
-  map.once("style.load", () => (styleLoaded = true));
   map.on("error", ({ error }) => {
     console.error(error);
-    if (!styleLoaded) showNotice("The map couldn't load. Check your connection and reload the page.");
+    if (!styleLoaded) show("The map couldn't load", "Check your connection and reload the page.");
   });
+
+  const setShape = (feature?: Feature) =>
+    map
+      .getSource<GeoJSONSource>("shape")!
+      .setData({ type: "FeatureCollection", features: feature ? [feature] : [] });
+  const setLine = (line: [number, number][]) =>
+    setShape({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: line } });
+
+  let latest = 0; // Goes up with every new shape, so an old count can't replace a newer one.
+  let stopDrawing: (() => void) | undefined;
+
+  const reset = () => {
+    latest++;
+    stopDrawing?.();
+    stopDrawing = undefined;
+    setShape();
+    result.hidden = true;
+    clearButton.hidden = true;
+    drawButton.hidden = false;
+    drawButton.textContent = "Draw a shape";
+  };
+
+  const count = async (line: [number, number][] | undefined) => {
+    stopDrawing = undefined;
+    const ring = largestLoop((line ?? []).flatMap(([lng, lat]) => toGrid(lng, lat)));
+    const unit = GRID_SIZE / (512 * 2 ** map.getZoom()); // Grid units per screen pixel.
+    drawButton.hidden = false;
+    drawButton.textContent = "Draw again";
+    if (ring.length < 6 || Math.abs(signedArea(ring)) < 100 * unit ** 2) {
+      setShape();
+      clearButton.hidden = true;
+      show("That shape was too small", "Tap Draw again, then drag around an area in one stroke.");
+      return;
+    }
+    const outline = pairs(ring);
+    setShape({
+      type: "Feature",
+      properties: {},
+      geometry: { type: "Polygon", coordinates: [[...outline, outline[0]!]] },
+    });
+    clearButton.hidden = false;
+    const mine = ++latest;
+    show("Counting…");
+    try {
+      const grid = await loadGrid();
+      const loadTile = async (x: number, y: number) => (await tiles.getZxy(grid.zoom, x, y))?.data;
+      const { population, low, high } = await countInside(ring, grid, loadTile, MAX_TILES);
+      if (mine !== latest) return;
+      const outside = outline.some(([x, y]) => x < west || x > east || y < south || y > north);
+      const lowest = Math.floor(low + 1e-6);
+      const highest = Math.ceil(high - 1e-6);
+      show(
+        `${Math.round(population).toLocaleString("en-US")} people`,
+        `2020 Census. ` +
+          (highest > lowest
+            ? `Between ${lowest.toLocaleString("en-US")} and ${highest.toLocaleString("en-US")}, depending on where people live in the blocks your line cuts through.`
+            : "") +
+          (outside ? " Only Colorado is counted so far." : ""),
+      );
+    } catch (error) {
+      if (mine !== latest) return;
+      console.error(error);
+      show("The count didn't finish", "Some data couldn't load. Check your connection and draw again.");
+    }
+  };
+
+  drawButton.addEventListener("click", () => {
+    reset();
+    drawButton.hidden = true;
+    clearButton.hidden = false;
+    show("Drag around an area", "Lift to finish.");
+    void loadGrid().catch(() => {}); // Start early; a failure is reported when counting.
+    stopDrawing = drawOnce(map, setLine, (line) => void count(line));
+  });
+  clearButton.addEventListener("click", reset);
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && stopDrawing) reset();
+  });
+
+  map.once("style.load", () => {
+    styleLoaded = true;
+    map.addSource("coverage", {
+      type: "geojson",
+      data: {
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "LineString",
+          coordinates: [[west, south], [east, south], [east, north], [west, north], [west, south]],
+        },
+      },
+    });
+    map.addLayer({
+      id: "coverage",
+      type: "line",
+      source: "coverage",
+      paint: { "line-color": "#666", "line-width": 1.5, "line-dasharray": [3, 3] },
+    });
+    map.addSource("shape", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    map.addLayer({
+      id: "shape-fill",
+      type: "fill",
+      source: "shape",
+      filter: ["==", ["geometry-type"], "Polygon"],
+      paint: { "fill-color": "#c2185b", "fill-opacity": 0.15 },
+    });
+    map.addLayer({
+      id: "shape-line",
+      type: "line",
+      source: "shape",
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: { "line-color": "#c2185b", "line-width": 3 },
+    });
+    drawButton.hidden = false;
+  });
+}
+
+try {
+  start();
 } catch (error) {
   console.error(error);
-  showNotice("This browser can't show the map because WebGL is unavailable.");
+  show("This browser can't show the map", "It needs WebGL, which is unavailable here.");
 }

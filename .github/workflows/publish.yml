@@ -1,0 +1,57 @@
+name: Publish
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v6
+        id: data
+        with:
+          path: public/data
+          key: colorado-${{ hashFiles('pipeline/prepare.py', 'pipeline/requirements.txt') }}
+      - name: Build Colorado's data
+        if: steps.data.outputs.cache-hit != 'true'
+        run: |
+          base=https://www2.census.gov/geo/tiger/TIGER2020
+          mkdir -p data/raw/blocks_08 data/raw/water_08
+          curl -fsS --retry 5 -o data/raw/blocks_08/tl_2020_08_tabblock20.zip $base/TABBLOCK20/tl_2020_08_tabblock20.zip
+          curl -fsS --retry 5 $base/AREAWATER/ | grep -oE 'tl_2020_08[0-9]{3}_areawater\.zip' | sort -u > water.txt
+          test "$(wc -l < water.txt)" -eq 64
+          while read -r f; do curl -fsS --retry 5 -o "data/raw/water_08/$f" "$base/AREAWATER/$f"; done < water.txt
+          pip install -r pipeline/requirements.txt
+          python pipeline/prepare.py 08
+      - run: npm ci
+      - run: npm run typecheck && npm test
+      - run: npm run build -- --base=/drawpopmap/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

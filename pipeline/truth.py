@@ -68,6 +68,7 @@ def main():
                 "touched": int(pop[near].sum()),
             }
         )
+    (DATA / "out").mkdir(parents=True, exist_ok=True)
     (DATA / "out" / f"{args.state}_truth.json").write_text(json.dumps(out))
     print(f"{len(out)} lassos, {sum(o['population'] < 1 for o in out)} with nobody inside")
 
