@@ -1,11 +1,11 @@
 /** Compare the counter with the exact counts from pipeline/truth.py. Run: npm run trial 08 12 */
 import { open, readFile } from "node:fs/promises";
 import { PMTiles } from "pmtiles";
-import { countInside, type Grid } from "./count";
+import { countInside, gridFromSums } from "./count";
 
 const [state = "08", zoom = "12"] = process.argv.slice(2);
 const base = `public/data/${state}_z${zoom}`;
-const grid: Grid = JSON.parse(await readFile(`${base}.sums.json`, "utf8"));
+const grid = gridFromSums(JSON.parse(await readFile(`${base}.sums.json`, "utf8")));
 const file = await open(`${base}.pmtiles`);
 let bytes = 0;
 const tiles = new PMTiles({

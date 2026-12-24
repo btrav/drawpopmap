@@ -6,7 +6,7 @@ import { PMTiles } from "pmtiles";
 import "./style.css";
 import { BASE_STYLE_URL, DATA_BOUNDS, DATA_URL, MAX_TILES } from "./config";
 import { signedArea } from "./count/area";
-import { countInside, GRID_SIZE, toGrid, type Grid } from "./count/count";
+import { countInside, GRID_SIZE, gridFromSums, toGrid, type Grid } from "./count/count";
 import { ParallelSource } from "./count/source";
 import { drawOnce } from "./draw";
 import { largestLoop } from "./loop";
@@ -44,8 +44,9 @@ function loadGrid(): Promise<Grid> {
   gridRequest ??= fetch(`${DATA_URL}.sums.json`)
     .then((response) => {
       if (!response.ok) throw new Error(`Totals failed to load (${response.status})`);
-      return response.json() as Promise<Grid>;
+      return response.json();
     })
+    .then(gridFromSums)
     .catch((error: unknown) => {
       gridRequest = undefined; // Let the next shape try again.
       throw error;

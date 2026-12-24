@@ -5,10 +5,33 @@ import { clipToSquare, contains, sharedArea, signedArea, type Ring } from "./are
 /** Data is stored on a grid this many units wide around the whole world (Web Mercator). */
 export const GRID_SIZE = 2 ** 24;
 
+/** The tiles that have people, in order of `keys`. */
 export interface Grid {
   zoom: number;
-  /** People in each tile that has any, as [x, y, population]. */
-  tiles: [number, number, number][];
+  /** Where each tile is, as y * 2^zoom + x. Sorted, so tiles come row by row, west to east. */
+  keys: Uint32Array;
+  /** Thousandths of people in each tile. Whole numbers, so adding them up never rounds. */
+  thousandths: Uint32Array;
+}
+
+/** Read the totals as the data files list them: [x, y, people] for each tile. */
+export function gridFromSums(sums: { zoom: number; tiles: [number, number, number][] }): Grid {
+  const tiles = sums.tiles
+    .map(([x, y, people]) => [y * 2 ** sums.zoom + x, Math.round(people * 1000)] as const)
+    .sort((a, b) => a[0] - b[0]);
+  return {
+    zoom: sums.zoom,
+    keys: Uint32Array.from(tiles, (t) => t[0]),
+    thousandths: Uint32Array.from(tiles, (t) => t[1]),
+  };
+}
+
+export interface CutTile {
+  x: number;
+  y: number;
+  people: number;
+  /** The parts of the ring that may pass through the tile, as [ax, ay, bx, by, ...]. */
+  edges: number[];
 }
 
 export interface Count {
@@ -27,22 +50,27 @@ export function toGrid(lng: number, lat: number): [number, number] {
   return [((lng + 180) / 360) * GRID_SIZE, y * GRID_SIZE];
 }
 
-/** Tiles that the ring's line passes through, keyed "x/y", with the edges in each. */
-function tilesOnLine(ring: Ring, size: number): Map<string, number[]> {
-  const found = new Map<string, number[]>();
+/** Tiles that the ring's line passes through, by key, with the edges in each. */
+function tilesOnLine(ring: Ring, zoom: number): Map<number, number[]> {
+  const across = 2 ** zoom;
+  const size = GRID_SIZE / across;
+  const found = new Map<number, number[]>();
   for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
     const ax = ring[j]!;
     const ay = ring[j + 1]!;
     const bx = ring[i]!;
     const by = ring[i + 1]!;
-    for (let tx = Math.floor(Math.min(ax, bx) / size); tx <= Math.floor(Math.max(ax, bx) / size); tx++) {
+    // Columns past the edge of the world would share keys with real tiles in the next row.
+    const first = Math.max(0, Math.floor(Math.min(ax, bx) / size));
+    const last = Math.min(across - 1, Math.floor(Math.max(ax, bx) / size));
+    for (let tx = first; tx <= last; tx++) {
       // The part of the edge within this column of tiles.
       const t0 = ax === bx ? 0 : Math.min(1, Math.max(0, (tx * size - ax) / (bx - ax)));
       const t1 = ax === bx ? 1 : Math.min(1, Math.max(0, ((tx + 1) * size - ax) / (bx - ax)));
       const y0 = ay + t0 * (by - ay);
       const y1 = ay + t1 * (by - ay);
       for (let ty = Math.floor(Math.min(y0, y1) / size); ty <= Math.floor(Math.max(y0, y1) / size); ty++) {
-        const key = `${tx}/${ty}`;
+        const key = ty * across + tx;
         const edges = found.get(key);
         if (edges) edges.push(ax, ay, bx, by);
         else found.set(key, [ax, ay, bx, by]);
@@ -50,6 +78,73 @@ function tilesOnLine(ring: Ring, size: number): Map<string, number[]> {
     }
   }
   return found;
+}
+
+/** Position of the first key that is not below `key`. */
+function findKey(keys: Uint32Array, key: number): number {
+  let low = 0;
+  let high = keys.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (keys[middle]! < key) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/** Where the ring crosses a horizontal line, from west to east. */
+function crossingsAt(ring: Ring, y: number): number[] {
+  const found: number[] = [];
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    const yi = ring[i + 1]!;
+    const yj = ring[j + 1]!;
+    if (yi > y !== yj > y) found.push(((ring[j]! - ring[i]!) * (y - yi)) / (yj - yi) + ring[i]!);
+  }
+  return found.sort((a, b) => a - b);
+}
+
+/**
+ * Add up the tiles fully inside the ring, and list the ones its line passes through.
+ *
+ * Testing every tile against every edge is slow with a whole country of tiles. Instead, find
+ * where the ring crosses the middle of each row once, then walk along the row: a tile is
+ * inside when an odd number of crossings are still ahead of it.
+ */
+export function classifyTiles(ring: Ring, grid: Grid): { inside: number; cut: CutTile[] } {
+  const across = 2 ** grid.zoom;
+  const size = GRID_SIZE / across;
+  const onLine = tilesOnLine(ring, grid.zoom);
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (let i = 1; i < ring.length; i += 2) {
+    top = Math.min(top, ring[i]!);
+    bottom = Math.max(bottom, ring[i]!);
+  }
+  const start = findKey(grid.keys, Math.floor(top / size) * across);
+  const end = findKey(grid.keys, (Math.floor(bottom / size) + 1) * across);
+  const cut: CutTile[] = [];
+  let thousandths = 0;
+  let row = -1;
+  let crossings: number[] = [];
+  let passed = 0;
+  for (let i = start; i < end; i++) {
+    const key = grid.keys[i]!;
+    const x = key % across;
+    const y = (key - x) / across;
+    if (y !== row) {
+      row = y;
+      crossings = crossingsAt(ring, (y + 0.5) * size);
+      passed = 0;
+    }
+    const edges = onLine.get(key);
+    if (edges) {
+      cut.push({ x, y, people: grid.thousandths[i]! / 1000, edges });
+      continue;
+    }
+    while (passed < crossings.length && crossings[passed]! <= (x + 0.5) * size) passed++;
+    if ((crossings.length - passed) % 2) thousandths += grid.thousandths[i]!;
+  }
+  return { inside: thousandths / 1000, cut };
 }
 
 interface SplitBlock {
@@ -72,18 +167,13 @@ export async function countInside(
   maxTiles = Infinity,
 ): Promise<Count> {
   const size = GRID_SIZE / 2 ** grid.zoom;
-  const onLine = tilesOnLine(ring, size);
   const direction = Math.sign(signedArea(ring));
-  let population = 0;
+  const tiles = classifyTiles(ring, grid);
+  // Busiest first. Ties go by position, so the same shape always loads the same tiles.
+  const cutTiles = tiles.cut.sort((a, b) => b.people - a.people || a.x - b.x || a.y - b.y);
+  let population = tiles.inside;
   let below = 0;
   let above = 0;
-  const cutTiles: [number, number, number][] = [];
-  for (const tile of grid.tiles) {
-    const [x, y, people] = tile;
-    if (onLine.has(`${x}/${y}`)) cutTiles.push(tile);
-    else if (contains(ring, (x + 0.5) * size, (y + 0.5) * size)) population += people;
-  }
-  cutTiles.sort((a, b) => b[2] - a[2]);
 
   const splitBlocks = new Map<number, SplitBlock>();
   const local = (x: number, y: number) => {
@@ -95,7 +185,7 @@ export async function countInside(
     return clipped;
   };
 
-  for (const [x, y, people] of cutTiles.slice(maxTiles)) {
+  for (const { x, y, people } of cutTiles.slice(maxTiles)) {
     const inside = people * Math.min(1, Math.abs(signedArea(local(x, y))) / size ** 2);
     population += inside;
     below += inside;
@@ -104,12 +194,11 @@ export async function countInside(
 
   const detailed = cutTiles.slice(0, maxTiles);
   await Promise.all(
-    detailed.map(async ([x, y]) => {
+    detailed.map(async ({ x, y, edges }) => {
       const data = await loadTile(x, y);
       if (!data) throw new Error(`Tile ${x}/${y} is missing`);
       const layer = new VectorTile(new PbfReader(new Uint8Array(data))).layers["blocks"]!;
       const lasso = local(x, y);
-      const edges = onLine.get(`${x}/${y}`)!;
       for (let i = 0; i < layer.length; i++) {
         const block = layer.feature(i);
         const share = block.properties["s"] as number | undefined;
@@ -127,7 +216,7 @@ export async function countInside(
             shared += sharedArea(lasso, r);
           }
           part = Math.min(1, Math.max(0, (direction * shared) / whole));
-        } else if (contains(ring, (left! + right!) / 2 + x * size, (top! + bottom!) / 2 + y * size)) {
+        } else if (contains(lasso, (left! + right!) / 2, (top! + bottom!) / 2)) {
           part = 1;
         }
         const inside = people * part;

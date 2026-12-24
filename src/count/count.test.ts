@@ -1,0 +1,74 @@
+import { expect, test } from "vitest";
+import { contains } from "./area";
+import { classifyTiles, countInside, GRID_SIZE, gridFromSums } from "./count";
+
+const ZOOM = 5;
+const ACROSS = 2 ** ZOOM;
+const SIZE = GRID_SIZE / ACROSS;
+
+/** Random numbers that are the same on every run. */
+function randomizer(seed: number) {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+}
+
+/** The slow, obvious check: does any edge pass through the tile? */
+function lineEnters(ring: number[], x: number, y: number): boolean {
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    // Cut the edge down to the part inside the tile. Anything left means it enters.
+    let from = 0;
+    let to = 1;
+    for (const [a, b, low] of [
+      [ring[j]!, ring[i]!, x * SIZE],
+      [ring[j + 1]!, ring[i + 1]!, y * SIZE],
+    ] as const) {
+      const atLow = (low - a) / (b - a);
+      const atHigh = (low + SIZE - a) / (b - a);
+      from = Math.max(from, Math.min(atLow, atHigh));
+      to = Math.min(to, Math.max(atLow, atHigh));
+    }
+    if (from < to) return true;
+  }
+  return false;
+}
+
+test("tiles are sorted into inside, cut and outside, the same as checking each one slowly", () => {
+  const random = randomizer(7);
+  for (let shape = 0; shape < 200; shape++) {
+    // Leave some tiles out, as places without people are in the real data.
+    const tiles: [number, number, number][] = [];
+    for (let x = 0; x < ACROSS; x++) {
+      for (let y = 0; y < ACROSS; y++) {
+        if (random() < 0.7) tiles.push([x, y, Math.round(random() * 1e6) / 1000]);
+      }
+    }
+    // A spiky star around a random point. Some reach past the edge of the world.
+    const corners = 3 + Math.floor(random() * 40);
+    const reach = random() * 0.5 * GRID_SIZE;
+    const [cx, cy] = [random() * GRID_SIZE, random() * GRID_SIZE];
+    const ring = Array.from({ length: corners }, (_, i) => {
+      const angle = (i / corners) * 2 * Math.PI;
+      const radius = reach * (0.2 + random());
+      return [cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)];
+    }).flat();
+
+    const cut = tiles.filter(([x, y]) => lineEnters(ring, x, y));
+    const inside = tiles.filter(
+      (tile) => !cut.includes(tile) && contains(ring, (tile[0] + 0.5) * SIZE, (tile[1] + 0.5) * SIZE),
+    );
+    const found = classifyTiles(ring, gridFromSums({ zoom: ZOOM, tiles }));
+    const names = (list: { x: number; y: number }[]) => list.map(({ x, y }) => `${x}/${y}`).sort();
+    expect(names(found.cut)).toEqual(names(cut.map(([x, y]) => ({ x, y }))));
+    expect(found.inside).toBeCloseTo(inside.reduce((sum, tile) => sum + tile[2], 0), 6);
+  }
+});
+
+test("tiles past the limit are counted by area", async () => {
+  const grid = gridFromSums({ zoom: ZOOM, tiles: [[3, 3, 100], [4, 3, 50]] });
+  // Covers all of the first tile and half of the second, from outside the first one's border.
+  const ring = [2.5, 2.5, 4.5, 2.5, 4.5, 4.5, 2.5, 4.5].map((v) => v * SIZE);
+  const count = await countInside(ring, grid, () => Promise.reject(new Error("not needed")), 0);
+  expect(count).toEqual({ population: 125, low: 100, high: 150, tilesLoaded: 0, tilesApproximated: 1 });
+});
