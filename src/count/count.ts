@@ -135,6 +135,14 @@ export function classifyTiles(ring: Ring, grid: Grid): { inside: number; cut: Cu
   return { inside: thousandths / 1000, cut };
 }
 
+/** Tiles with people that a line passes through, as [x, y]. */
+export function peopledTiles(line: Ring, grid: Grid): [x: number, y: number][] {
+  const across = 2 ** grid.zoom;
+  return [...tilesOnLine(line, grid.zoom).keys()]
+    .filter((key) => grid.keys[findKey(grid.keys, key)] === key)
+    .map((key) => [key % across, Math.floor(key / across)]);
+}
+
 interface SplitBlock {
   population: number;
   known: number;

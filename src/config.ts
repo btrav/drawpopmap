@@ -26,3 +26,9 @@ export const DATA_URL = `${DATA_BASE_URL}${DATA_SET.folder}/`;
 
 /** Most tiles to load for one shape. Keeps the error under 0.03% in the Colorado trial. */
 export const MAX_TILES = 100;
+
+/** Most tiles to start loading while a line is still being drawn. Some may turn out unneeded. */
+export const EARLY_TILES = 50;
+
+/** Tiles to keep in memory, enough for a few shapes in the same place. */
+export const KEPT_TILES = 300;

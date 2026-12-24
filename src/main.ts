@@ -3,10 +3,11 @@ import { Map, NavigationControl, setWorkerUrl, type GeoJSONSource } from "maplib
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
-import { BASE_STYLE_URL, DATA_SET, DATA_URL, MAX_TILES } from "./config";
+import { BASE_STYLE_URL, DATA_SET, DATA_URL, EARLY_TILES, KEPT_TILES, MAX_TILES } from "./config";
 import { signedArea } from "./count/area";
-import { countInside, GRID_SIZE, toGrid } from "./count/count";
-import { openDataAt, type Data } from "./count/data";
+import { TileCache } from "./count/cache";
+import { countInside, GRID_SIZE, peopledTiles, toGrid, type Grid } from "./count/count";
+import { openDataAt } from "./count/data";
 import { drawOnce } from "./draw";
 import { largestLoop } from "./loop";
 
@@ -37,14 +38,41 @@ const pairs = (ring: number[]) =>
 
 const { bounds, onlyCounts } = DATA_SET;
 const [west, south, east, north] = bounds;
+
+interface Data {
+  grid: Grid;
+  tiles: TileCache;
+}
+let data: Data | undefined;
 let dataRequest: Promise<Data> | undefined;
 
 function loadData(): Promise<Data> {
-  dataRequest ??= openDataAt(new URL(DATA_URL, location.href)).catch((error: unknown) => {
-    dataRequest = undefined; // Let the next shape try again.
-    throw error;
-  });
+  dataRequest ??= openDataAt(new URL(DATA_URL, location.href))
+    .then(({ grid, loadTile }) => (data = { grid, tiles: new TileCache(loadTile, KEPT_TILES) }))
+    .catch((error: unknown) => {
+      dataRequest = undefined; // Let the next shape try again.
+      throw error;
+    });
   return dataRequest;
+}
+
+/**
+ * Start loading tiles as the line enters them, so most are here when the finger lifts.
+ * Returns a function to call each time the line grows.
+ */
+function loadEarly(): (line: [number, number][]) => void {
+  let started = 0;
+  return (line) => {
+    if (!data) return; // Without the totals, we don't know which tiles have people.
+    const { grid, tiles } = data;
+    const newest = line.slice(-2).flatMap(([lng, lat]) => toGrid(lng, lat));
+    for (const [x, y] of peopledTiles(newest, grid)) {
+      if (started >= EARLY_TILES) return;
+      if (tiles.has(x, y)) continue;
+      started++;
+      tiles.get(x, y).catch(() => {}); // Counting asks again, and reports a failure.
+    }
+  };
 }
 
 function start(): void {
@@ -105,7 +133,8 @@ function start(): void {
     const mine = ++latest;
     show("Counting…");
     try {
-      const { grid, loadTile } = await loadData();
+      const { grid, tiles } = await loadData();
+      const loadTile = (x: number, y: number) => tiles.get(x, y);
       const { population, low, high } = await countInside(ring, grid, loadTile, MAX_TILES);
       if (mine !== latest) return;
       const outside = outline.some(([x, y]) => x < west || x > east || y < south || y > north);
@@ -132,7 +161,12 @@ function start(): void {
     clearButton.hidden = false;
     show("Drag around an area", "Lift to finish.");
     void loadData().catch(() => {}); // Start early; a failure is reported when counting.
-    stopDrawing = drawOnce(map, setLine, (line) => void count(line));
+    const loadTilesUnder = loadEarly();
+    const onChange = (line: [number, number][]) => {
+      setLine(line);
+      loadTilesUnder(line);
+    };
+    stopDrawing = drawOnce(map, onChange, (line) => void count(line));
   });
   clearButton.addEventListener("click", reset);
   addEventListener("keydown", (event) => {

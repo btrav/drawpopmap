@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { contains } from "./area";
-import { classifyTiles, countInside, GRID_SIZE, type Grid } from "./count";
+import { classifyTiles, countInside, GRID_SIZE, peopledTiles, type Grid } from "./count";
 
 const ZOOM = 5;
 const ACROSS = 2 ** ZOOM;
@@ -82,4 +82,10 @@ test("tiles past the limit are counted by area", async () => {
   const ring = [2.5, 2.5, 4.5, 2.5, 4.5, 4.5, 2.5, 4.5].map((v) => v * SIZE);
   const count = await countInside(ring, grid, () => Promise.reject(new Error("not needed")), 0);
   expect(count).toEqual({ population: 125, low: 100, high: 150, tilesLoaded: 0, tilesApproximated: 1 });
+});
+
+test("a line finds the tiles with people that it passes through", () => {
+  const grid = toGridData([[3, 3, 100], [5, 3, 50], [5, 4, 20]]);
+  const line = [3.5, 3.5, 5.5, 3.6].map((v) => v * SIZE); // Tile 4/3 is empty.
+  expect(peopledTiles(line, grid)).toEqual([[3, 3], [5, 3]]);
 });
