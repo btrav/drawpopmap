@@ -8,7 +8,7 @@ import { signedArea } from "./count/area";
 import { TileCache } from "./count/cache";
 import { countInside, GRID_SIZE, peopledTiles, toGrid, type Grid } from "./count/count";
 import { openDataAt } from "./count/data";
-import { drawOnce } from "./draw";
+import { drawOnce, LINE } from "./draw";
 import { largestLoop } from "./loop";
 
 // Without this, the production build leaves out the file that MapLibre loads tiles with.
@@ -94,8 +94,15 @@ function start(): void {
     map
       .getSource<GeoJSONSource>("shape")!
       .setData({ type: "FeatureCollection", features: feature ? [feature] : [] });
-  const setLine = (line: [number, number][]) =>
-    setShape({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: line } });
+  /** Call `then` as soon as the screen shows what was last passed to setShape. */
+  const onceShapeShows = (then: () => void) => {
+    const check = () => {
+      if (!map.isSourceLoaded("shape")) return;
+      map.off("render", check);
+      then();
+    };
+    map.on("render", check);
+  };
 
   let latest = 0; // Goes up with every new shape, so an old count can't replace a newer one.
   let stopDrawing: (() => void) | undefined;
@@ -112,7 +119,6 @@ function start(): void {
   };
 
   const count = async (line: [number, number][] | undefined) => {
-    stopDrawing = undefined;
     const ring = largestLoop((line ?? []).flatMap(([lng, lat]) => toGrid(lng, lat)));
     const unit = GRID_SIZE / (512 * 2 ** map.getZoom()); // Grid units per screen pixel.
     drawButton.hidden = false;
@@ -161,12 +167,12 @@ function start(): void {
     clearButton.hidden = false;
     show("Drag around an area", "Lift to finish.");
     void loadData().catch(() => {}); // Start early; a failure is reported when counting.
-    const loadTilesUnder = loadEarly();
-    const onChange = (line: [number, number][]) => {
-      setLine(line);
-      loadTilesUnder(line);
-    };
-    stopDrawing = drawOnce(map, onChange, (line) => void count(line));
+    const removeLine = drawOnce(map, loadEarly(), (line) => {
+      stopDrawing = undefined;
+      void count(line);
+      onceShapeShows(removeLine); // Any sooner, and the line would flicker.
+    });
+    stopDrawing = removeLine;
   });
   clearButton.addEventListener("click", reset);
   addEventListener("keydown", (event) => {
@@ -200,14 +206,14 @@ function start(): void {
       type: "fill",
       source: "shape",
       filter: ["==", ["geometry-type"], "Polygon"],
-      paint: { "fill-color": "#c2185b", "fill-opacity": 0.15 },
+      paint: { "fill-color": LINE.color, "fill-opacity": 0.15 },
     });
     map.addLayer({
       id: "shape-line",
       type: "line",
       source: "shape",
       layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": "#c2185b", "line-width": 3 },
+      paint: { "line-color": LINE.color, "line-width": LINE.width },
     });
     drawButton.hidden = false;
   });
