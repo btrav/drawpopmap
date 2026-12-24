@@ -3,7 +3,7 @@
 Usage: python pipeline/prepare.py 08 --leaf 12
 
 Reads data/raw/blocks_<state>/ and data/raw/water_<state>/ (TIGER/Line 2020 zips).
-Writes data/out/<state>_z<leaf>.pmtiles, plus .sums.json with each tile's population.
+Writes public/data/<state>_z<leaf>.pmtiles, plus .sums.json with each tile's population.
 
 Every block with people is cut along tile borders. Each piece keeps the block's
 population (p). A piece of a split block also has its share of the block's land (s) and
@@ -23,7 +23,9 @@ import shapely
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import Writer
 
-DATA = Path(__file__).resolve().parent.parent / "data"
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data"
+SITE_DATA = ROOT / "public" / "data"  # Served with the site.
 OFFICIAL_2020 = {"08": 5_773_714, "42": 13_002_700}  # Census Bureau resident population, by state.
 GRID_BITS = 24  # Corners snap to a 2^24 world grid: under 2 m on the ground in Colorado.
 
@@ -206,7 +208,7 @@ def main():
         s = None if share[i] > 1 - 1e-12 else float(share[i])
         tiles.setdefault(key, []).append((encoded[i], int(pop[block[i]]), s, int(geoid[block[i]])))
         sums[key] = sums.get(key, 0) + float(pop[block[i]] * share[i])
-    out = DATA / "out" / f"{args.state}_z{args.leaf}"
+    out = SITE_DATA / f"{args.state}_z{args.leaf}"
     out.parent.mkdir(parents=True, exist_ok=True)
     sizes = []
     with open(f"{out}.pmtiles", "wb") as f:

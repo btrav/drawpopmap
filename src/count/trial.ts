@@ -4,7 +4,7 @@ import { PMTiles } from "pmtiles";
 import { countInside, type Grid } from "./count";
 
 const [state = "08", zoom = "12"] = process.argv.slice(2);
-const base = `data/out/${state}_z${zoom}`;
+const base = `public/data/${state}_z${zoom}`;
 const grid: Grid = JSON.parse(await readFile(`${base}.sums.json`, "utf8"));
 const file = await open(`${base}.pmtiles`);
 let bytes = 0;
