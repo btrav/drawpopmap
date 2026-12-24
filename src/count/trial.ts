@@ -4,7 +4,7 @@ import { countInside } from "./count";
 import { openLocal } from "./local";
 
 const [name = "08"] = process.argv.slice(2);
-const { grid, load, read } = await openLocal(name);
+const { grid, loadTile, read } = await openLocal(name);
 
 interface Truth {
   place: string;
@@ -23,7 +23,7 @@ for (const maxTiles of [Infinity, 100, 50]) {
   for (const t of truth) {
     read.bytes = 0;
     const start = performance.now();
-    const c = await countInside(t.ring, grid, load, maxTiles);
+    const c = await countInside(t.ring, grid, loadTile, maxTiles);
     const ms = performance.now() - start;
     const people = Math.abs(c.population - t.population);
     rows.push({ ...t, c, ms, kb: read.bytes / 1000, people, error: (people / t.population) * 100 });
