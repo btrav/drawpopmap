@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.local
+.DS_Store
+.env*
+
+# Python (data preparation)
+__pycache__/
+.venv/
+
+# Downloaded and generated Census data: large, and rebuilt from source
+/data/
+*.pmtiles
+*.parquet
+*.duckdb
+*.shp
+*.dbf
