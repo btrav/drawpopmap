@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Draw a shape on a US map and see how many people live inside it." />
+    <meta name="description" content="Draw a shape or circle on a US map and see how many people live inside it." />
     <title>DrawPopMap</title>
     <!-- Fetch the map style while the code loads. Must be the same address as BASE_STYLE_URL. -->
     <link rel="preload" href="https://tiles.openfreemap.org/styles/positron" as="fetch" crossorigin />
@@ -15,8 +15,18 @@
         <p id="headline"></p>
         <p id="detail"></p>
       </div>
+      <form id="radius-form" hidden>
+        <label for="radius">Radius</label>
+        <input id="radius" type="number" inputmode="decimal" min="0.1" step="any" value="10" required />
+        <select id="unit" aria-label="Unit">
+          <option value="miles">miles</option>
+          <option value="km">km</option>
+        </select>
+        <button type="submit">Count</button>
+      </form>
       <div id="buttons">
         <button id="draw" type="button" hidden>Draw a shape</button>
+        <button id="circle" type="button" hidden>Circle</button>
         <button id="clear" type="button" hidden>Clear</button>
       </div>
     </section>
