@@ -1,33 +1,31 @@
-"""Turn one state's 2020 Census blocks into map tiles that the browser can count from.
+"""Turn 2020 Census blocks into map tiles that the browser can count from.
 
-Usage: python pipeline/prepare.py 08 --leaf 12
+Usage: python pipeline/prepare.py 08     (or "us" for the 50 states and DC)
 
-Reads data/raw/blocks_<state>/ and data/raw/water_<state>/ (TIGER/Line 2020 zips).
-Writes public/data/<state>_z<leaf>.pmtiles, plus .sums.json with each tile's population.
+Reads data/raw/blocks_<state>/ and data/raw/water_<state>/ (see download.py), saves each
+finished state in data/prepared/, then runs package.py to write public/data/. States that
+are already saved are skipped, so after a failure the same command carries on. Use --redo
+after changing this file.
 
 Every block with people is cut along tile borders. Each piece keeps the block's
-population (p). A piece of a split block also has its share of the block's land (s) and
-the block's id, so that the pieces can be matched up again.
+population, its share of the block's land, and the block's id.
 """
 
 import argparse
-import gzip
-import json
 import math
+import resource
+import shutil
 import time
-from pathlib import Path
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import numpy as np
 import pyogrio
 import shapely
-from pmtiles.tile import Compression, TileType, zxy_to_tileid
-from pmtiles.writer import Writer
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
-SITE_DATA = ROOT / "public" / "data"  # Served with the site.
-OFFICIAL_2020 = {"08": 5_773_714, "42": 13_002_700}  # Census Bureau resident population, by state.
-GRID_BITS = 24  # Corners snap to a 2^24 world grid: under 2 m on the ground in Colorado.
+from common import DATA, GRID_BITS, TILE_SIZE, expand, official_counts, saved_folder
+from package import PIECE, package_all, varint
+
+WORKERS = 3  # States at once. The largest, Texas, needs about 3 GB.
 
 
 def to_grid(geoms):
@@ -42,10 +40,26 @@ def to_grid(geoms):
     return shapely.transform(geoms, project)
 
 
+def polygons_only(geom):
+    """Drop the stray lines and points that cutting or repairing a shape can leave."""
+    parts = shapely.get_parts(shapely.get_parts(geom))  # Collections can be nested.
+    return shapely.union_all(parts[shapely.get_type_id(parts) == 3])
+
+
+def valid_polygons(geoms):
+    """Repair shapes that cross themselves."""
+    geoms = geoms.copy()
+    for i in np.flatnonzero(~shapely.is_valid(geoms)):
+        # One part at a time: repairing them together fails if one is too thin to survive.
+        geoms[i] = polygons_only(shapely.make_valid(shapely.get_parts(geoms[i])))
+    return geoms
+
+
 def load_blocks(state):
+    """Read the blocks that have people."""
     zips = sorted((DATA / "raw" / f"blocks_{state}").glob("*.zip"))
     meta, _, wkb, fields = pyogrio.raw.read(
-        f"/vsizip/{zips[0]}", columns=["GEOID20", "POP20", "AWATER20"]
+        f"/vsizip/{zips[0]}", columns=["GEOID20", "POP20", "AWATER20"], where="POP20 > 0"
     )
     by_name = dict(zip(meta["fields"], fields))  # Fields come back in file order.
     geoid, pop = by_name["GEOID20"].astype(str), by_name["POP20"].astype(np.int64)
@@ -56,18 +70,16 @@ def remove_water(state, geoid, needs, geoms):
     """Cut mapped water out of the blocks marked in `needs`, one county at a time."""
     geoms = geoms.copy()
     county = np.array([g[:5] for g in geoid])
+    files = {p.name.split("_")[2]: p for p in (DATA / "raw" / f"water_{state}").glob("*.zip")}
     kept_whole = 0
-    for path in sorted((DATA / "raw" / f"water_{state}").glob("*.zip")):
-        rows = np.flatnonzero(needs & (county == path.name.split("_")[2]))
-        if not len(rows):
-            continue
-        water = shapely.make_valid(shapely.from_wkb(pyogrio.raw.read(f"/vsizip/{path}")[2]))
+    for code in np.unique(county[needs]):
+        rows = np.flatnonzero(needs & (county == code))
+        water = valid_polygons(shapely.from_wkb(pyogrio.raw.read(f"/vsizip/{files[code]}")[2]))
         tree = shapely.STRtree(water)
         block_i, water_i = tree.query(geoms[rows], predicate="intersects")
         for i in np.unique(block_i):
-            dry = shapely.difference(
-                geoms[rows[i]], shapely.union_all(water[water_i[block_i == i]])
-            )
+            wet = shapely.union_all(water[water_i[block_i == i]])
+            dry = polygons_only(shapely.difference(geoms[rows[i]], wet))
             # Rounding can leave specks of an all-water block, so "some land" means over 0.01%.
             if shapely.area(dry) > shapely.area(geoms[rows[i]]) * 1e-4:
                 geoms[rows[i]] = dry
@@ -94,19 +106,6 @@ def split_by_tile(geoms, size):
     pieces[split] = shapely.intersection(pieces[split], boxes)
     keep = shapely.area(pieces) > 0
     return block[keep], tx[keep], ty[keep], pieces[keep]
-
-
-def varint(n):
-    out = bytearray()
-    while n > 127:
-        out.append(n & 127 | 128)
-        n >>= 7
-    out.append(n)
-    return bytes(out)
-
-
-def field(number, payload):
-    return varint(number << 3 | 2) + varint(len(payload)) + payload
 
 
 def encode_rings(piece, ox, oy):
@@ -136,121 +135,81 @@ def encode_rings(piece, ox, oy):
     return bytes(out)
 
 
-def encode_tile(features, extent):
-    """features: (geometry bytes, population, share or None, block id)."""
-    values, body = {}, bytearray()
-
-    def value(encoded):
-        return varint(values.setdefault(encoded, len(values)))
-
-    for geometry, pop, share, block_id in features:
-        tags = varint(0) + value(varint(5 << 3) + varint(pop))
-        feature = b""
-        if share is not None:
-            tags += varint(1) + value(varint(2 << 3 | 5) + np.float32(share).tobytes())
-            feature = varint(1 << 3) + varint(block_id)
-        feature += field(2, tags) + varint(3 << 3) + varint(3) + field(4, geometry)
-        body += field(2, feature)
-    layer = field(1, b"blocks") + bytes(body) + field(3, b"p") + field(3, b"s")
-    layer += b"".join(field(4, v) for v in values)
-    layer += varint(5 << 3) + varint(extent) + varint(15 << 3) + varint(2)
-    return gzip.compress(field(3, layer), 9, mtime=0)
-
-
-def main():
-    args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("state")
-    args.add_argument("--leaf", type=int, default=12)
-    args = args.parse_args()
-    clock, times = time.time(), {}
-
-    def lap(name):
-        nonlocal clock
-        times[name] = round(time.time() - clock, 1)
-        clock = time.time()
-
-    geoid, pop, water, geoms = load_blocks(args.state)
+def prepare_state(state):
+    """Cut up one state's blocks and save the pieces. Returns a line about how it went."""
+    start = time.time()
+    geoid, pop, water, geoms = load_blocks(state)
     total = int(pop.sum())
-    print(f"{len(pop):,} blocks, {np.count_nonzero(pop):,} with people, population {total:,}")
-    assert total == OFFICIAL_2020[args.state], "does not match the official count"
-    lap("read")
+    assert total == official_counts()[state], f"{total:,} does not match the official count"
+    geoms, kept_whole = remove_water(state, geoid, water > 0, geoms)
 
-    lived = pop > 0
-    geoid, pop, water, geoms = geoid[lived], pop[lived], water[lived], geoms[lived]
-    geoms, kept_whole = remove_water(args.state, geoid, water > 0, geoms)
-    print(f"{np.count_nonzero(water):,} blocks had water; {kept_whole} were all water, kept whole")
-    lap("water")
-
-    geoms = shapely.make_valid(to_grid(geoms))
-    size = 2 ** (GRID_BITS - args.leaf)
-    block, tx, ty, pieces = split_by_tile(geoms, size)
-    lap("split")
-
-    encoded = [encode_rings(p, x * size, y * size) for p, x, y in zip(pieces, tx, ty)]
+    geoms = valid_polygons(to_grid(geoms))
+    block, tx, ty, pieces = split_by_tile(geoms, TILE_SIZE)
+    del geoms
+    encoded = [encode_rings(p, x * TILE_SIZE, y * TILE_SIZE) for p, x, y in zip(pieces, tx, ty)]
     has_shape = np.array([len(e) > 0 for e in encoded])
     # A block too small to survive snapping becomes a one-unit square, so nobody is lost.
     lost = np.setdiff1d(block, block[has_shape])
     for b in lost:
         i = np.flatnonzero(block == b)[0]
+        left, top = tx[i] * TILE_SIZE, ty[i] * TILE_SIZE
         x, y = np.floor(shapely.get_coordinates(pieces[i])[0])
-        x = min(max(x, tx[i] * size), (tx[i] + 1) * size - 1)
-        y = min(max(y, ty[i] * size), (ty[i] + 1) * size - 1)
-        encoded[i] = encode_rings(shapely.box(x, y, x + 1, y + 1), tx[i] * size, ty[i] * size)
+        x = min(max(x, left), left + TILE_SIZE - 1)
+        y = min(max(y, top), top + TILE_SIZE - 1)
+        encoded[i] = encode_rings(shapely.box(x, y, x + 1, y + 1), left, top)
         has_shape[i] = True
     area = np.where(has_shape, shapely.area(pieces), 0)
     share = area / np.bincount(block, area)[block]
-    lap("encode")
+    share[share > 1 - 1e-12] = 1  # The whole block.
 
-    order = np.lexsort((block, ty, tx))
-    tiles, sums = {}, {}
-    for i in order[has_shape[order]]:
-        key = (int(tx[i]), int(ty[i]))
-        s = None if share[i] > 1 - 1e-12 else float(share[i])
-        tiles.setdefault(key, []).append((encoded[i], int(pop[block[i]]), s, int(geoid[block[i]])))
-        sums[key] = sums.get(key, 0) + float(pop[block[i]] * share[i])
-    out = SITE_DATA / f"{args.state}_z{args.leaf}"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    sizes = []
-    with open(f"{out}.pmtiles", "wb") as f:
-        writer = Writer(f)
-        for tile_id, key in sorted((zxy_to_tileid(args.leaf, *k), k) for k in tiles):
-            data = encode_tile(tiles[key], size)
-            sizes.append(len(data))
-            writer.write_tile(tile_id, data)
-        lon = lambda x: int((x / 2**args.leaf * 360 - 180) * 1e7)
-        lat = lambda y: int(
-            math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / 2**args.leaf)))) * 1e7
-        )
-        writer.finalize(
-            {
-                "tile_type": TileType.MVT,
-                "tile_compression": Compression.GZIP,
-                "min_zoom": args.leaf,
-                "max_zoom": args.leaf,
-                "min_lon_e7": lon(tx.min()),
-                "min_lat_e7": lat(ty.max() + 1),
-                "max_lon_e7": lon(tx.max() + 1),
-                "max_lat_e7": lat(ty.min()),
-                "center_zoom": args.leaf,
-                "center_lon_e7": lon(tx.mean()),
-                "center_lat_e7": lat(ty.mean()),
-            },
-            {"vector_layers": [{"id": "blocks", "fields": {"p": "Number", "s": "Number"}}]},
-        )
-    Path(f"{out}.sums.json").write_text(
-        json.dumps({"zoom": args.leaf, "tiles": [[x, y, round(s, 3)] for (x, y), s in sums.items()]})
-    )
-    lap("write")
+    keep = np.flatnonzero(has_shape)
+    saved = np.zeros(len(keep), PIECE)
+    saved["x"], saved["y"], saved["share"] = tx[keep], ty[keep], share[keep]
+    saved["block"], saved["population"] = geoid[block[keep]].astype(np.int64), pop[block[keep]]
+    saved["size"] = [len(encoded[i]) for i in keep]
+    saved["start"] = np.cumsum(saved["size"]) - saved["size"]
+    assert len(np.unique(saved["block"])) == len(pop), "some blocks were lost"
+    kept = float((saved["population"] * saved["share"]).sum())
+    assert abs(kept - total) < 0.01, f"population changed: {total:,} became {kept:,}"
 
-    got = sum(sums.values())
-    assert abs(got - total) < 0.01, f"population changed: {total} became {got}"
-    q = np.percentile(sizes, [50, 95, 100]) / 1000
-    print(
-        f"z{args.leaf}: {len(sizes):,} tiles, {sum(sizes) / 1e6:.1f} MB; "
-        f"tile kB median {q[0]:.1f}, 95th {q[1]:.0f}, largest {q[2]:.0f}; "
-        f"{np.count_nonzero(share < 1 - 1e-12):,} split pieces, {len(lost)} tiny blocks"
+    # Written under another name first, so that a folder with the final name is complete.
+    folder = saved_folder(state)
+    partial = folder.with_name(folder.name + ".part")
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True)
+    np.save(partial / "pieces.npy", saved)
+    np.save(partial / "shapes.npy", np.frombuffer(b"".join(encoded[i] for i in keep), np.uint8))
+    shutil.rmtree(folder, ignore_errors=True)
+    partial.rename(folder)
+    memory = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
+    return (
+        f"population {total:,} in {len(pop):,} blocks; {np.count_nonzero(water):,} had water, "
+        f"{kept_whole} all water and kept whole; {len(lost)} tiny; "
+        f"{np.count_nonzero(saved['share'] < 1):,} split pieces; "
+        f"{time.time() - start:.0f} s, {memory:.1f} GB memory"
     )
-    print(f"population kept: {got:,.3f}; seconds: {times}")
+
+
+def main():
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("states", nargs="+")
+    args.add_argument("--redo", action="store_true", help="redo states that are already saved")
+    args = args.parse_args()
+    states = expand(args.states)
+    todo = [s for s in states if args.redo or not saved_folder(s).exists()]
+    failed = []
+    # A new process for each state, so that memory is given back.
+    with ProcessPoolExecutor(WORKERS, max_tasks_per_child=1) as pool:
+        running = {pool.submit(prepare_state, s): s for s in todo}
+        for job in as_completed(running):
+            try:
+                print(f"{running[job]}: {job.result()}", flush=True)
+            except Exception as error:
+                failed.append(running[job])
+                print(f"{running[job]} FAILED: {error!r}", flush=True)
+    if failed:
+        raise SystemExit("Some states failed. Run the same command to try them again.")
+    package_all(args.states)
 
 
 if __name__ == "__main__":
