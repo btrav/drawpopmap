@@ -1,8 +1,8 @@
-# Population lasso map
+# DrawPopMap
 
-Draw a shape on a US map and see how many people live inside it, using 2020 Census blocks.
+Draw a freehand shape or a circle on a US map and see how many people live inside it, using 2020 Census blocks.
 
-**Status:** early. The map loads; drawing and counting are not built yet.
+**Status:** early. The map loads; drawing (freehand and circle) and counting are not built yet.
 
 ## Run it
 
