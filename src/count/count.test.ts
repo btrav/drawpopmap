@@ -1,10 +1,21 @@
 import { expect, test } from "vitest";
 import { contains } from "./area";
-import { classifyTiles, countInside, GRID_SIZE, gridFromSums } from "./count";
+import { classifyTiles, countInside, GRID_SIZE, type Grid } from "./count";
 
 const ZOOM = 5;
 const ACROSS = 2 ** ZOOM;
 const SIZE = GRID_SIZE / ACROSS;
+
+function toGridData(tiles: [x: number, y: number, people: number][]): Grid {
+  const rows = tiles
+    .map(([x, y, people]) => [y * ACROSS + x, Math.round(people * 1000)] as const)
+    .sort((a, b) => a[0] - b[0]);
+  return {
+    zoom: ZOOM,
+    keys: Uint32Array.from(rows, ([key]) => key),
+    thousandths: Uint32Array.from(rows, ([, thousandths]) => thousandths),
+  };
+}
 
 /** Random numbers that are the same on every run. */
 function randomizer(seed: number) {
@@ -58,7 +69,7 @@ test("tiles are sorted into inside, cut and outside, the same as checking each o
     const inside = tiles.filter(
       (tile) => !cut.includes(tile) && contains(ring, (tile[0] + 0.5) * SIZE, (tile[1] + 0.5) * SIZE),
     );
-    const found = classifyTiles(ring, gridFromSums({ zoom: ZOOM, tiles }));
+    const found = classifyTiles(ring, toGridData(tiles));
     const names = (list: { x: number; y: number }[]) => list.map(({ x, y }) => `${x}/${y}`).sort();
     expect(names(found.cut)).toEqual(names(cut.map(([x, y]) => ({ x, y }))));
     expect(found.inside).toBeCloseTo(inside.reduce((sum, tile) => sum + tile[2], 0), 6);
@@ -66,7 +77,7 @@ test("tiles are sorted into inside, cut and outside, the same as checking each o
 });
 
 test("tiles past the limit are counted by area", async () => {
-  const grid = gridFromSums({ zoom: ZOOM, tiles: [[3, 3, 100], [4, 3, 50]] });
+  const grid = toGridData([[3, 3, 100], [4, 3, 50]]);
   // Covers all of the first tile and half of the second, from outside the first one's border.
   const ring = [2.5, 2.5, 4.5, 2.5, 4.5, 4.5, 2.5, 4.5].map((v) => v * SIZE);
   const count = await countInside(ring, grid, () => Promise.reject(new Error("not needed")), 0);

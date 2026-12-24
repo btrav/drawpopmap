@@ -1,23 +1,26 @@
 /** Compare the counter with the exact counts from pipeline/truth.py. Run: npm run trial 08 12 */
 import { open, readFile } from "node:fs/promises";
-import { PMTiles } from "pmtiles";
-import { countInside, gridFromSums } from "./count";
+import { countInside } from "./count";
+import { openData } from "./data";
 
 const [state = "08", zoom = "12"] = process.argv.slice(2);
-const base = `public/data/${state}_z${zoom}`;
-const grid = gridFromSums(JSON.parse(await readFile(`${base}.sums.json`, "utf8")));
-const file = await open(`${base}.pmtiles`);
+const folder = `public/data/${state}/`;
 let bytes = 0;
-const tiles = new PMTiles({
-  getKey: () => base,
-  async getBytes(offset, length) {
-    const buffer = new Uint8Array(length);
-    const { bytesRead } = await file.read(buffer, 0, length, offset);
-    bytes += bytesRead;
-    return { data: buffer.buffer.slice(0, bytesRead) };
+const { grid, loadTile } = await openData(
+  async (name) => new Uint8Array(await readFile(folder + name)),
+  (name) => {
+    const file = open(folder + name);
+    return {
+      getKey: () => name,
+      async getBytes(offset, length) {
+        const buffer = new Uint8Array(length);
+        const { bytesRead } = await (await file).read(buffer, 0, length, offset);
+        bytes += bytesRead;
+        return { data: buffer.buffer.slice(0, bytesRead) };
+      },
+    };
   },
-});
-const load = async (x: number, y: number) => (await tiles.getZxy(grid.zoom, x, y))?.data;
+);
 const truth: { km: number; ring: number[]; population: number; whole: number; touched: number }[] =
   JSON.parse(await readFile(`data/out/${state}_truth.json`, "utf8"));
 const pct = (v: number[], q: number) => [...v].sort((a, b) => a - b)[Math.min(v.length - 1, Math.floor(q * v.length))]!;
@@ -27,7 +30,7 @@ for (const maxTiles of [Infinity, 100, 50]) {
   for (const t of truth) {
     bytes = 0;
     const start = performance.now();
-    const c = await countInside(t.ring, grid, load, maxTiles);
+    const c = await countInside(t.ring, grid, loadTile, maxTiles);
     rows.push({ ...t, c, ms: performance.now() - start, kb: bytes / 1000 });
   }
   console.log(`\nz${zoom}, at most ${maxTiles} tiles`);

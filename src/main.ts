@@ -2,12 +2,11 @@ import type { Feature } from "geojson";
 import { Map, NavigationControl, setWorkerUrl, type GeoJSONSource } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { PMTiles } from "pmtiles";
 import "./style.css";
-import { BASE_STYLE_URL, DATA_BOUNDS, DATA_URL, MAX_TILES } from "./config";
+import { BASE_STYLE_URL, DATA_SET, DATA_URL, MAX_TILES } from "./config";
 import { signedArea } from "./count/area";
-import { countInside, GRID_SIZE, gridFromSums, toGrid, type Grid } from "./count/count";
-import { ParallelSource } from "./count/source";
+import { countInside, GRID_SIZE, toGrid } from "./count/count";
+import { openDataAt, type Data } from "./count/data";
 import { drawOnce } from "./draw";
 import { largestLoop } from "./loop";
 
@@ -36,29 +35,23 @@ function toLngLat(x: number, y: number): [number, number] {
 const pairs = (ring: number[]) =>
   Array.from({ length: ring.length / 2 }, (_, i) => toLngLat(ring[i * 2]!, ring[i * 2 + 1]!));
 
-const [west, south, east, north] = DATA_BOUNDS;
-const tiles = new PMTiles(new ParallelSource(new URL(`${DATA_URL}.pmtiles`, location.href).href));
-let gridRequest: Promise<Grid> | undefined;
+const { bounds, onlyCounts } = DATA_SET;
+const [west, south, east, north] = bounds;
+let dataRequest: Promise<Data> | undefined;
 
-function loadGrid(): Promise<Grid> {
-  gridRequest ??= fetch(`${DATA_URL}.sums.json`)
-    .then((response) => {
-      if (!response.ok) throw new Error(`Totals failed to load (${response.status})`);
-      return response.json();
-    })
-    .then(gridFromSums)
-    .catch((error: unknown) => {
-      gridRequest = undefined; // Let the next shape try again.
-      throw error;
-    });
-  return gridRequest;
+function loadData(): Promise<Data> {
+  dataRequest ??= openDataAt(new URL(DATA_URL, location.href)).catch((error: unknown) => {
+    dataRequest = undefined; // Let the next shape try again.
+    throw error;
+  });
+  return dataRequest;
 }
 
 function start(): void {
   const map = new Map({
     container: "map",
     style: BASE_STYLE_URL,
-    bounds: [...DATA_BOUNDS],
+    bounds,
     fitBoundsOptions: { padding: 24 },
   });
   map.addControl(new NavigationControl({ showCompass: false }));
@@ -112,8 +105,7 @@ function start(): void {
     const mine = ++latest;
     show("Counting…");
     try {
-      const grid = await loadGrid();
-      const loadTile = async (x: number, y: number) => (await tiles.getZxy(grid.zoom, x, y))?.data;
+      const { grid, loadTile } = await loadData();
       const { population, low, high } = await countInside(ring, grid, loadTile, MAX_TILES);
       if (mine !== latest) return;
       const outside = outline.some(([x, y]) => x < west || x > east || y < south || y > north);
@@ -125,7 +117,7 @@ function start(): void {
           (highest > lowest
             ? `Between ${lowest.toLocaleString("en-US")} and ${highest.toLocaleString("en-US")}, depending on where people live in the blocks your line cuts through.`
             : "") +
-          (outside ? " Only Colorado is counted so far." : ""),
+          (onlyCounts && outside ? ` Only ${onlyCounts} is counted so far.` : ""),
       );
     } catch (error) {
       if (mine !== latest) return;
@@ -139,7 +131,7 @@ function start(): void {
     drawButton.hidden = true;
     clearButton.hidden = false;
     show("Drag around an area", "Lift to finish.");
-    void loadGrid().catch(() => {}); // Start early; a failure is reported when counting.
+    void loadData().catch(() => {}); // Start early; a failure is reported when counting.
     stopDrawing = drawOnce(map, setLine, (line) => void count(line));
   });
   clearButton.addEventListener("click", reset);
@@ -149,23 +141,25 @@ function start(): void {
 
   map.once("style.load", () => {
     styleLoaded = true;
-    map.addSource("coverage", {
-      type: "geojson",
-      data: {
-        type: "Feature",
-        properties: {},
-        geometry: {
-          type: "LineString",
-          coordinates: [[west, south], [east, south], [east, north], [west, north], [west, south]],
+    if (onlyCounts) {
+      map.addSource("coverage", {
+        type: "geojson",
+        data: {
+          type: "Feature",
+          properties: {},
+          geometry: {
+            type: "LineString",
+            coordinates: [[west, south], [east, south], [east, north], [west, north], [west, south]],
+          },
         },
-      },
-    });
-    map.addLayer({
-      id: "coverage",
-      type: "line",
-      source: "coverage",
-      paint: { "line-color": "#666", "line-width": 1.5, "line-dasharray": [3, 3] },
-    });
+      });
+      map.addLayer({
+        id: "coverage",
+        type: "line",
+        source: "coverage",
+        paint: { "line-color": "#666", "line-width": 1.5, "line-dasharray": [3, 3] },
+      });
+    }
     map.addSource("shape", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     map.addLayer({
       id: "shape-fill",

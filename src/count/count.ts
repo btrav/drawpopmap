@@ -14,18 +14,6 @@ export interface Grid {
   thousandths: Uint32Array;
 }
 
-/** Read the totals as the data files list them: [x, y, people] for each tile. */
-export function gridFromSums(sums: { zoom: number; tiles: [number, number, number][] }): Grid {
-  const tiles = sums.tiles
-    .map(([x, y, people]) => [y * 2 ** sums.zoom + x, Math.round(people * 1000)] as const)
-    .sort((a, b) => a[0] - b[0]);
-  return {
-    zoom: sums.zoom,
-    keys: Uint32Array.from(tiles, (t) => t[0]),
-    thousandths: Uint32Array.from(tiles, (t) => t[1]),
-  };
-}
-
 export interface CutTile {
   x: number;
   y: number;
