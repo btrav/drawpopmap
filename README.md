@@ -2,7 +2,7 @@
 
 Draw a freehand shape or a circle on a US map and see how many people live inside it, using 2020 Census blocks.
 
-**Status:** early. You can lasso an area in Colorado. The data for the whole country can be built, but the website doesn't use it yet. The circle tool is not built yet.
+**Status:** early. You can lasso any area in the 50 states and DC. The circle tool is not built yet.
 
 ## Run it
 
@@ -19,7 +19,7 @@ Counting needs Colorado's population data, which isn't in the repo. See [Prepare
 
 ## Prepare the data
 
-The website uses Colorado (state 08) for now:
+`npm run dev` uses Colorado (state 08), which is quick to build:
 
 ```sh
 pip install -r pipeline/requirements.txt
@@ -44,7 +44,9 @@ npm run trial 08                # compares the browser counter with those
 
 ## Publishing
 
-`.github/workflows/publish.yml` builds Colorado's data from the Census files and publishes the site to GitHub Pages after every change to `main`.
+`.github/workflows/publish.yml` publishes the site to GitHub Pages after every change to `main`.
+
+The national data is too big for GitHub Pages, so it sits in a private Cloudflare R2 bucket called `drawpopmap`, in the folder `us/`. [`worker/data.js`](worker/data.js) is a Cloudflare Worker that serves it read-only at `data.benjamintravis.com/drawpopmap/`. On Cloudflare's Workers Free plan it stops at 100,000 requests a day, so the data can't run up a bill. Both are updated by hand: upload `manifest.json` last, and keep the old files for a day so open pages still work.
 
 ## Licence and credits
 
