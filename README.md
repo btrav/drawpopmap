@@ -2,7 +2,7 @@
 
 Draw a freehand shape or a circle on a US map and see how many people live inside it, using 2020 Census blocks.
 
-**Status:** early. You can lasso any area in the 50 states and DC. The circle tool is not built yet.
+**Status:** early. You can draw a shape or circle anywhere in the 50 states and DC.
 
 ## Run it
 

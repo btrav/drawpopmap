@@ -1,23 +1,28 @@
-import type { Map } from "maplibre-gl";
-
-type Point = [lng: number, lat: number];
+import { LngLat, type Map } from "maplibre-gl";
+import { circleOutline, METERS, roundRadius, type Circle, type Point, type Unit } from "./circle";
 
 /** How the line looks, both while it is drawn and once it is part of the map. */
 export const LINE = { color: "#c2185b", width: 3 };
 
+/** A finger or mouse has to move this far, in pixels, to be dragging and not just tapping. */
+const DRAG = 8;
+
+interface Handlers {
+  start(point: Point): void;
+  /** Gets the distance in pixels from the last point used. Returns whether this one was used. */
+  move(point: Point, pixels: number): boolean;
+  end(): void;
+  cancel(): void;
+}
+
 /**
- * Let the person draw one freehand line on the map by dragging. Works with mouse, finger
- * or pen. The overlay takes every drag while it is there, so drawing never moves the map.
+ * Put a see-through sheet over the map that takes every drag, so drawing never moves the
+ * map. Works with mouse, finger or pen.
  *
- * The line is drawn on a canvas above the map, because redrawing the whole map for every
- * movement is far too slow on phones. After `onDone` the canvas stays until the returned
- * function is called, so that the caller can put the finished shape on the map first.
+ * It has a canvas to draw on, because redrawing the whole map for every movement is far too
+ * slow on phones. `paint` draws everything afresh, and also runs when the map moves.
  */
-export function drawOnce(
-  map: Map,
-  onChange: (line: Point[]) => void,
-  onDone: (line: Point[] | undefined) => void,
-): () => void {
+function openOverlay(map: Map, paint: (pen: CanvasRenderingContext2D) => void, on: Handlers) {
   const overlay = document.createElement("div");
   overlay.className = "draw-overlay";
   const canvas = document.createElement("canvas");
@@ -25,22 +30,12 @@ export function drawOnce(
   overlay.append(canvas);
   map.getContainer().append(overlay);
   let pointer: number | undefined;
-  let line: Point[] = [];
   let last = { x: 0, y: 0 };
 
-  const add = (event: PointerEvent) => {
+  const pointAt = (event: PointerEvent): Point => {
     const box = overlay.getBoundingClientRect();
     const { lng, lat } = map.unproject([event.clientX - box.left, event.clientY - box.top]);
-    line.push([lng, lat]);
-    last = { x: event.clientX, y: event.clientY };
-  };
-  const stroke = (from: number) => {
-    pen.beginPath();
-    for (const point of line.slice(from)) {
-      const { x, y } = map.project(point);
-      pen.lineTo(x, y);
-    }
-    pen.stroke();
+    return [lng, lat];
   };
   /** Start the canvas afresh. The map says it moved when it is resized too. */
   const redraw = () => {
@@ -53,38 +48,141 @@ export function drawOnce(
     pen.lineWidth = LINE.width;
     pen.lineCap = "round";
     pen.lineJoin = "round";
-    if (line.length > 1) stroke(0);
-  };
-  const stop = () => {
-    map.off("move", redraw);
-    overlay.remove();
-  };
-  const finish = (finished: Point[] | undefined) => {
-    overlay.classList.add("finished");
-    onDone(finished);
+    paint(pen);
   };
   map.on("move", redraw);
-  redraw();
 
   overlay.addEventListener("pointerdown", (event) => {
     if (pointer !== undefined || event.button !== 0) return;
     pointer = event.pointerId;
     overlay.setPointerCapture(pointer);
-    line = [];
-    add(event);
+    last = { x: event.clientX, y: event.clientY };
+    on.start(pointAt(event));
   });
   overlay.addEventListener("pointermove", (event) => {
     if (event.pointerId !== pointer) return;
-    if (Math.hypot(event.clientX - last.x, event.clientY - last.y) < 3) return;
-    add(event);
-    stroke(-2);
-    onChange(line);
+    const pixels = Math.hypot(event.clientX - last.x, event.clientY - last.y);
+    if (on.move(pointAt(event), pixels)) last = { x: event.clientX, y: event.clientY };
   });
   overlay.addEventListener("pointerup", (event) => {
-    if (event.pointerId === pointer) finish(line);
+    if (event.pointerId !== pointer) return;
+    pointer = undefined;
+    on.end();
   });
   overlay.addEventListener("pointercancel", (event) => {
-    if (event.pointerId === pointer) finish(undefined);
+    if (event.pointerId !== pointer) return;
+    pointer = undefined;
+    on.cancel();
   });
-  return stop;
+  return {
+    pen,
+    redraw,
+    /** Let the map be dragged again, but keep showing what was drawn. */
+    release: () => overlay.classList.add("finished"),
+    remove: () => {
+      map.off("move", redraw);
+      overlay.remove();
+    },
+  };
+}
+
+function trace(map: Map, pen: CanvasRenderingContext2D, points: Point[], closed = false): void {
+  pen.beginPath();
+  for (const point of points) {
+    const { x, y } = map.project(point);
+    pen.lineTo(x, y);
+  }
+  if (closed) pen.closePath();
+  pen.stroke();
+}
+
+/**
+ * Let the person draw one freehand line on the map by dragging. After `onDone` the line
+ * stays on screen until the returned function is called, so that the caller can put the
+ * finished shape on the map first.
+ */
+export function drawOnce(
+  map: Map,
+  onChange: (line: Point[]) => void,
+  onDone: (line: Point[] | undefined) => void,
+): () => void {
+  let line: Point[] = [];
+  const overlay = openOverlay(map, (pen) => line.length > 1 && trace(map, pen, line), {
+    start(point) {
+      line = [point];
+    },
+    move(point, pixels) {
+      if (pixels < 3) return false;
+      line.push(point);
+      trace(map, overlay.pen, line.slice(-2));
+      onChange(line);
+      return true;
+    },
+    end() {
+      overlay.release();
+      onDone(line);
+    },
+    cancel() {
+      overlay.release();
+      onDone(undefined);
+    },
+  });
+  overlay.redraw();
+  return overlay.remove;
+}
+
+/**
+ * Let the person drag a circle out from its center, or tap to say where the center goes.
+ * A cross marks the center, starting in the middle of the map. Works like `drawOnce`, and
+ * `center` tells where the cross is, for a radius that is typed.
+ */
+export function drawCircle(
+  map: Map,
+  unit: () => Unit,
+  on: { change(circle: Circle): void; tap(): void; done(circle: Circle): void },
+): { center: () => Point; remove: () => void } {
+  let chosen: Point | undefined;
+  let circle: Circle | undefined;
+  const center = (): Point => chosen ?? (map.getCenter().toArray() as Point);
+
+  const paint = (pen: CanvasRenderingContext2D) => {
+    const { x, y } = map.project(center());
+    pen.beginPath();
+    for (const [dx, dy] of [[8, 0], [0, 8]] as const) {
+      pen.moveTo(x - dx, y - dy);
+      pen.lineTo(x + dx, y + dy);
+    }
+    pen.stroke();
+    const outline = circle && circleOutline(circle);
+    if (outline) trace(map, pen, outline, true);
+  };
+  const overlay = openOverlay(map, paint, {
+    start(point) {
+      chosen = point;
+      circle = undefined;
+      overlay.redraw();
+    },
+    move(point, pixels) {
+      const meters = new LngLat(...chosen!).distanceTo(new LngLat(...point));
+      const radius = roundRadius(meters / METERS[unit()]);
+      const next: Circle = { center: chosen!, radius, unit: unit() };
+      // Too near a pole: leave the circle at its biggest.
+      if (pixels < DRAG || radius === 0) circle = undefined;
+      else if (circleOutline(next)) circle = next;
+      overlay.redraw();
+      if (circle) on.change(circle);
+      return false; // So `pixels` stays the distance from the center.
+    },
+    end() {
+      if (!circle) return on.tap();
+      overlay.release();
+      on.done(circle);
+    },
+    cancel() {
+      circle = undefined;
+      overlay.redraw();
+    },
+  });
+  overlay.redraw();
+  return { center, remove: overlay.remove };
 }

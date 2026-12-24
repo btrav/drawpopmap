@@ -264,3 +264,28 @@ function lineTouchesBox(edges: number[], left: number, top: number, right: numbe
   }
   return false;
 }
+
+/**
+ * Count a ring that may run past the edge of the world, as one across the 180 degree line in
+ * Alaska does. Each world it touches is counted on its own, with the ring moved to fit.
+ */
+export async function countAnywhere(
+  ring: Ring,
+  grid: Grid,
+  loadTile: LoadTile,
+  maxTiles = Infinity,
+): Promise<Count> {
+  const total = { population: 0, low: 0, high: 0, tilesLoaded: 0, tilesApproximated: 0 };
+  let west = Infinity;
+  let east = -Infinity;
+  for (let i = 0; i < ring.length; i += 2) {
+    west = Math.min(west, ring[i]!);
+    east = Math.max(east, ring[i]!);
+  }
+  for (let start = Math.floor(west / GRID_SIZE) * GRID_SIZE; start < east; start += GRID_SIZE) {
+    const moved = Array.from(ring, (value, i) => (i % 2 ? value : value - start));
+    const part = await countInside(moved, grid, loadTile, maxTiles);
+    for (const key of Object.keys(total) as (keyof Count)[]) total[key] += part[key];
+  }
+  return total;
+}
