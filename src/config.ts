@@ -14,13 +14,16 @@ const COLORADO: DataSet = {
   bounds: [-109.06, 36.99, -102.04, 41.01],
   onlyCounts: "Colorado",
 };
-/** The whole country. Not in use yet: swap it in below once its files are ready. */
-export const COUNTRY: DataSet = { folder: "us", bounds: [-125, 24.4, -66.9, 49.4] };
+/** The 50 states and DC. Opens on the lower 48; Alaska and Hawaii count too. */
+const COUNTRY: DataSet = { folder: "us", bounds: [-125, 24.4, -66.9, 49.4] };
 
-export const DATA_SET = COLORADO;
+/** `npm run dev` uses Colorado, which is quick to build. The real site uses the whole country. */
+export const DATA_SET = import.meta.env.PROD ? COUNTRY : COLORADO;
 
-/** Where the data folders are. Can be another site, such as "https://data.example.com/". */
-const DATA_BASE_URL = `${import.meta.env.BASE_URL}data/`;
+/** National files are served by worker/data.js, because they are too big for GitHub Pages. */
+const DATA_BASE_URL = import.meta.env.PROD
+  ? "https://data.benjamintravis.com/drawpopmap/"
+  : `${import.meta.env.BASE_URL}data/`;
 
 export const DATA_URL = `${DATA_BASE_URL}${DATA_SET.folder}/`;
 

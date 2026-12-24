@@ -157,7 +157,7 @@ function start(): void {
     } catch (error) {
       if (mine !== latest) return;
       console.error(error);
-      show("The count didn't finish", "Some data couldn't load. Check your connection and draw again.");
+      show("The count didn't finish", "Some data couldn't load. Check your connection, or try again later.");
     }
   };
 
