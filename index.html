@@ -11,9 +11,15 @@
   <body>
     <main id="map" aria-label="Map of the United States"></main>
     <section id="panel">
-      <div id="result" role="status" hidden>
-        <p id="headline"></p>
-        <p id="detail"></p>
+      <div id="result" hidden>
+        <div role="status">
+          <p id="headline"></p>
+          <p id="detail"></p>
+        </div>
+        <div id="sharing" hidden>
+          <button id="share" type="button">Share</button>
+          <span id="shared" role="status"></span>
+        </div>
       </div>
       <form id="radius-form" hidden>
         <label for="radius">Radius</label>

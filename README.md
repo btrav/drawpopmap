@@ -2,7 +2,7 @@
 
 Draw a freehand shape or a circle on a US map and see how many people live inside it, using 2020 Census blocks.
 
-**Status:** early. You can draw a shape or circle anywhere in the 50 states and DC.
+**Status:** early. You can draw a shape or circle anywhere in the 50 states and DC. Share sends a link that shows the same shape and number.
 
 ## Run it
 

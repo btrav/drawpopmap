@@ -61,6 +61,13 @@ body {
   line-height: 1.4;
 }
 
+#sharing {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
 #radius-form {
   display: flex;
   align-items: center;
@@ -115,6 +122,11 @@ body {
 #radius-form button {
   background: #c2185b;
   color: #fff;
+}
+
+#panel #share {
+  border: 1px solid #767676;
+  box-shadow: none;
 }
 
 #radius-form button {
