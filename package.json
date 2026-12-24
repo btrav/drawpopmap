@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build",
-    "trial": "vite build --ssr src/count/trial.ts --outDir data/trial --logLevel error && node data/trial/trial.js"
+    "trial": "vite build --ssr src/count/trial.ts --outDir data/trial --logLevel error && node data/trial/trial.js",
+    "audit": "vite build --ssr src/count/audit.ts --outDir data/trial --logLevel error && node data/trial/audit.js"
   },
   "dependencies": {
     "@mapbox/vector-tile": "^3.0.0",
