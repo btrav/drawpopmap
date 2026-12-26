@@ -1,5 +1,12 @@
 import type { Count } from "./count/count";
 
+/** The people in one area: in US blocks, in the world grid, and the versions of both that were used. */
+export interface Counts {
+  us: Count;
+  world?: number | undefined;
+  versions: (string | null | undefined)[];
+}
+
 export interface Result {
   /** The number alone. How far to trust it is a tap away, so that the answer comes first. */
   title: string;

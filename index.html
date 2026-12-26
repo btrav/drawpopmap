@@ -4,24 +4,29 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Draw a shape or circle anywhere on a world map and see how many people live inside it." />
-    <title>DrawPopMap</title>
+    <title>DrawPopMap: draw a shape, see how many people live there</title>
     <!-- Fetch the map style while the code loads. Must be the same address as BASE_STYLE_URL. -->
     <link rel="preload" href="https://tiles.openfreemap.org/styles/positron" as="fetch" crossorigin />
   </head>
   <body>
     <main id="map" aria-label="World map"></main>
     <section id="panel">
-      <div id="result" hidden>
-        <p id="headline"></p>
+      <div id="result">
+        <p id="headline">How many people live there?</p>
         <ul id="areas" hidden></ul>
         <p id="comparison"></p>
-        <p id="brief"></p>
+        <p id="brief">Draw around any place on Earth to find out.</p>
         <p id="note"></p>
+        <div id="examples" hidden>
+          <p>Or try one:</p>
+          <div id="example-list"></div>
+          <a href="./how-we-count.html">How we count</a>
+        </div>
         <form id="name-form" hidden>
           <input id="name" type="text" aria-label="Name" maxlength="30" autocomplete="off" />
           <button type="submit">Save</button>
         </form>
-        <div id="actions">
+        <div id="actions" hidden>
           <button id="retry" type="button">Try again</button>
           <button id="share" type="button">Share</button>
           <button id="compare" type="button">Compare</button>
