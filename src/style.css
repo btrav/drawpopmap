@@ -28,6 +28,43 @@ body {
   pointer-events: none;
 }
 
+/* Moves the shape. Placed by its middle, from the top left of the map. */
+#handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 2px solid var(--color);
+  border-radius: 50%;
+  background: rgb(255 255 255 / 90%);
+  color: var(--color);
+  cursor: grab;
+  touch-action: none;
+}
+
+#handle:active {
+  cursor: grabbing;
+}
+
+#handle:focus-visible {
+  outline: 3px solid #1a1a1a;
+  outline-offset: 2px;
+}
+
+#handle svg {
+  width: 1.5rem;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* Leaves room for the map credits below, and lets drags through to the map around it. */
 #panel {
   position: fixed;
@@ -72,6 +109,7 @@ body {
   pointer-events: none;
 }
 
+#panel.moving,
 #panel.stroke #result {
   visibility: hidden;
 }

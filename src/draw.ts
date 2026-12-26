@@ -16,22 +16,59 @@ interface Handlers {
 }
 
 /**
+ * Put a canvas over the map, because redrawing the whole map for every movement is far too
+ * slow on phones. `paint` draws everything afresh, and also runs when the map moves.
+ * It lets drags through to the map unless its class says otherwise.
+ */
+function openCanvas(map: Map, color: string, className: string, paint: (pen: CanvasRenderingContext2D) => void) {
+  const overlay = document.createElement("div");
+  overlay.className = className;
+  const canvas = document.createElement("canvas");
+  const pen = canvas.getContext("2d")!;
+  overlay.append(canvas);
+  map.getContainer().append(overlay);
+  /** Start the canvas afresh. The map says it moved when it is resized too. */
+  const redraw = () => {
+    // The canvas needs as many dots as the screen has, or the line looks blurry.
+    const scale = window.devicePixelRatio;
+    canvas.width = Math.round(overlay.clientWidth * scale); // Setting the size also clears it.
+    canvas.height = Math.round(overlay.clientHeight * scale);
+    pen.scale(scale, scale);
+    pen.strokeStyle = pen.fillStyle = color;
+    pen.lineWidth = LINE_WIDTH;
+    pen.lineCap = "round";
+    pen.lineJoin = "round";
+    paint(pen);
+  };
+  map.on("move", redraw);
+  const remove = () => {
+    map.off("move", redraw);
+    overlay.remove();
+  };
+  return { overlay, pen, redraw, remove };
+}
+
+/** Show an outline above the map while it is moved. Returns ways to change it and to take it away. */
+export function drawMoving(map: Map, color: string): { show(outline: Point[]): void; remove(): void } {
+  let outline: Point[] = [];
+  const { redraw, remove } = openCanvas(map, color, "draw-overlay finished", (pen) => {
+    trace(map, pen, outline, true);
+    pen.globalAlpha = 0.15;
+    pen.fill();
+    pen.globalAlpha = 1;
+  });
+  return { show: (next) => ((outline = next), redraw()), remove };
+}
+
+/**
  * Put a see-through sheet over the map that takes every drag, so drawing never moves the
  * map. Works with mouse, finger or pen.
  *
  * Two fingers still move and zoom the map, as does a mouse wheel, so that people can find their
  * place without leaving drawing mode.
- *
- * It has a canvas to draw on, because redrawing the whole map for every movement is far too
- * slow on phones. `paint` draws everything afresh, and also runs when the map moves.
  */
 function openOverlay(map: Map, color: string, paint: (pen: CanvasRenderingContext2D) => void, on: Handlers) {
-  const overlay = document.createElement("div");
-  overlay.className = "draw-overlay";
-  const canvas = document.createElement("canvas");
-  const pen = canvas.getContext("2d")!;
-  overlay.append(canvas);
-  map.getContainer().append(overlay);
+  const { overlay, pen, redraw, remove } = openCanvas(map, color, "draw-overlay", paint);
   let pointer: number | undefined;
   let last = { x: 0, y: 0 };
   const fingers = new globalThis.Map<number, { x: number; y: number }>();
@@ -55,20 +92,6 @@ function openOverlay(map: Map, color: string, paint: (pen: CanvasRenderingContex
     const { lng, lat } = map.unproject([event.clientX - box.left, event.clientY - box.top]);
     return [lng, lat];
   };
-  /** Start the canvas afresh. The map says it moved when it is resized too. */
-  const redraw = () => {
-    // The canvas needs as many dots as the screen has, or the line looks blurry.
-    const scale = window.devicePixelRatio;
-    canvas.width = Math.round(overlay.clientWidth * scale); // Setting the size also clears it.
-    canvas.height = Math.round(overlay.clientHeight * scale);
-    pen.scale(scale, scale);
-    pen.strokeStyle = color;
-    pen.lineWidth = LINE_WIDTH;
-    pen.lineCap = "round";
-    pen.lineJoin = "round";
-    paint(pen);
-  };
-  map.on("move", redraw);
 
   overlay.addEventListener("pointerdown", (event) => {
     if (event.pointerType === "touch") {
@@ -128,10 +151,7 @@ function openOverlay(map: Map, color: string, paint: (pen: CanvasRenderingContex
     redraw,
     /** Let the map be dragged again, but keep showing what was drawn. */
     release: () => overlay.classList.add("finished"),
-    remove: () => {
-      map.off("move", redraw);
-      overlay.remove();
-    },
+    remove,
   };
 }
 

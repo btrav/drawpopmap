@@ -9,13 +9,15 @@ import { BASE_STYLE_URL, DATA_SET, DATA_URL, EARLY_TILES, KEPT_TILES, MAX_TILES,
 import { compare } from "./compare";
 import { signedArea } from "./count/area";
 import { TileCache } from "./count/cache";
-import { countAnywhere, GRID_SIZE, isWiderThanWorld, peopledTiles, ringPerWorld, toGrid, type Count, type Grid } from "./count/count";
+import { countAnywhere, GRID_SIZE, isWiderThanWorld, peopledTiles, ringPerWorld, toGrid, toOutline, type Count, type Grid } from "./count/count";
 import { openDataAt } from "./count/data";
 import { COUNTED, EXAMPLES, type Example } from "./examples";
 import { Refused } from "./count/download";
 import { countWorld, openWorldAt, type World } from "./count/world";
-import { drawCircle, drawLine, LINE_WIDTH } from "./draw";
+import { drawCircle, drawLine, drawMoving, LINE_WIDTH } from "./draw";
+import { createHandle } from "./handle";
 import { MAX_SHAPES, readLink, tidyCircle, tidyName, tidyRing, writeLink, type Shape } from "./link";
+import { addPoints, moveOutline } from "./move";
 import { nearUS, regionOf } from "./region";
 import { describe, hasEstimate, type Counts, type Result } from "./result";
 
@@ -106,15 +108,6 @@ const WORLD_CREDIT =
 
 const unit = () => unitSelect.value as Unit;
 
-/** Grid units back to longitude and latitude. */
-function toLngLat(x: number, y: number): Point {
-  const lat = Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / GRID_SIZE)));
-  return [(x / GRID_SIZE) * 360 - 180, (lat * 180) / Math.PI];
-}
-
-const pairs = (ring: number[]) =>
-  Array.from({ length: ring.length / 2 }, (_, i) => toLngLat(ring[i * 2]!, ring[i * 2 + 1]!));
-
 const { bounds, onlyCounts } = DATA_SET;
 const [west, south, east, north] = bounds;
 
@@ -204,7 +197,7 @@ function loadEarly(): (line: Point[]) => void {
 }
 
 /** A shape's outline, or nothing if it is a circle that would reach a pole. */
-const outlineOf = (shape: Shape) => ("ring" in shape ? pairs(shape.ring) : circleOutline(shape.circle));
+const outlineOf = (shape: Shape) => ("ring" in shape ? toOutline(shape.ring) : circleOutline(shape.circle));
 
 /** The west, south, east and north edges of an outline. */
 function edges(outline: Point[]): [number, number, number, number] {
@@ -273,6 +266,10 @@ function start(): void {
     outline: Point[];
     /** Which of the colors it has, and its number until it is given a name. */
     slot: number;
+    /** Where it was before any moves, so that moving it often doesn't wear it down. */
+    origin?: { outline: Point[]; middle: Point } | undefined;
+    /** The spot its handle holds. */
+    middle: Point;
     name?: string | undefined;
     /** What was found, once it has been counted. */
     found?: Result & {
@@ -287,7 +284,8 @@ function start(): void {
   let chosen: Entry | undefined; // The area picked from the list when there are several.
   let linkVersion: string | undefined; // The data that the open link was made with.
   let adding = false; // Whether the shape being drawn joins the others or takes their place.
-  let drawing: "line" | "circle" | undefined;
+  let drawing: "line" | "circle" | "move" | undefined;
+  let held: Entry | undefined; // The area being moved, which is off the map until it is dropped.
   let stopDrawing: (() => void) | undefined;
   /** Where the circle being drawn has its middle. */
   let circleCenter: (() => Point) | undefined;
@@ -298,8 +296,8 @@ function start(): void {
 
   /** Put the areas on the map, with their names if there are several. */
   const drawAreas = () => {
-    const features = entries.flatMap((entry): Feature[] => {
-      const properties = { color: COLORS[entry.slot]!, name: nameOf(entry) };
+    const features = entries.filter((entry) => entry !== held).flatMap((entry): Feature[] => {
+      const properties = { color: COLORS[entry.slot]!, name: nameOf(entry), chosen: entry === chosen };
       const { outline } = entry;
       const area: Feature = {
         type: "Feature",
@@ -309,7 +307,7 @@ function start(): void {
       const label: Feature = {
         type: "Feature",
         properties,
-        geometry: { type: "Point", coordinates: middle(outline) },
+        geometry: { type: "Point", coordinates: entry.middle },
       };
       return entries.length > 1 ? [area, label] : [area];
     });
@@ -346,6 +344,7 @@ function start(): void {
           chosen = entry === chosen ? undefined : entry;
           nameForm.hidden = true;
           render("");
+          drawAreas(); // Its name makes way for the handle.
           if (chosen) bringIntoView([entry.outline], true);
         });
         const item = document.createElement("li");
@@ -368,6 +367,8 @@ function start(): void {
     if (entries.length && isCounted) setLink(link);
 
     panel.classList.remove("drawing", "stroke");
+    if (chosen) handle.show({ ...chosen, color: COLORS[chosen.slot]!, name: several ? nameOf(chosen) : "this area" });
+    else handle.hide();
     result.classList.toggle("several", several);
     exampleBox.hidden = entries.length > 0;
     drawButton.hidden = circleButton.hidden = several;
@@ -396,8 +397,7 @@ function start(): void {
       isCounted && onlyCounts && outside ? `Only ${onlyCounts} is counted from the Census so far.` : "",
     ];
     const hasFailed = entries.some(({ failed }) => failed);
-    const failure =
-      "Check your connection and try again.";
+    const failure = "Check your connection and try again.";
     if (!several) {
       const { found } = chosen!;
       if (hasFailed) show({ title: "The count didn't finish", brief: failure, buttons: [retryButton] }, spoken);
@@ -435,8 +435,10 @@ function start(): void {
 
   const endDrawing = () => {
     stopDrawing?.();
-    stopDrawing = drawing = circleCenter = undefined;
+    stopDrawing = drawing = circleCenter = held = undefined;
     adding = false;
+    handle.release();
+    panel.classList.remove("moving");
   };
 
   const reset = () => {
@@ -454,6 +456,7 @@ function start(): void {
   /** Stop drawing, and go back to the areas that were there. */
   const cancelDrawing = () => {
     const hadFocus = panel.contains(document.activeElement);
+    if (held) stopMoving(drawAreas);
     endDrawing();
     status.textContent = "";
     render(entries.length ? undefined : "");
@@ -550,18 +553,21 @@ function start(): void {
     if (several) status.textContent += ` ${sentences(headline.textContent!, note.textContent!)}`;
   };
 
-  /** Take a finished shape: a new area, or a new size for the circle that is shown. */
-  const accept = (shape: Shape, outline: Point[]) => {
-    const old = drawing ? undefined : chosen;
-    const entry: Entry = { shape, outline, slot: old?.slot ?? (adding ? freeSlot() : 0), name: old?.name };
+  /** Take a finished shape: a new area, or `old` in a new size or place. */
+  const accept = (shape: Shape, outline: Point[], old?: Entry, moved?: Pick<Entry, "origin" | "middle">) => {
+    const slot = old?.slot ?? (adding ? freeSlot() : 0);
+    const entry: Entry = { shape, outline, slot, name: old?.name, middle: moved?.middle ?? middle(outline), origin: moved?.origin };
     entries = old ? entries.map((other) => (other === old ? entry : other)) : adding ? [...entries, entry] : [entry];
     chosen = old && entry;
+    if (entries.length === 1) chosen = entry;
     drawing = circleCenter = linkVersion = undefined;
     adding = false;
     setLink(""); // The address may still hold what was there before.
     drawAreas();
     void count(entry).then(() => {
-      if (!drawing && entries.includes(entry)) showWithOthers(entry);
+      if (drawing || !entries.includes(entry)) return;
+      if (old) bringIntoView([outline], true);
+      else showWithOthers(entry);
     });
   };
 
@@ -580,7 +586,7 @@ function start(): void {
     if (isWiderThanWorld(ring)) {
       return refuse("That shape is wider than the world", "Zoom in, so the map shows each place only once.");
     }
-    accept({ ring }, pairs(ring));
+    accept({ ring }, toOutline(ring));
     return true;
   };
 
@@ -593,14 +599,72 @@ function start(): void {
       radiusInput.reportValidity();
       return false;
     }
-    accept({ circle }, outline);
+    accept({ circle }, outline, drawing ? undefined : chosen);
     return true;
   };
+
+  /** Shows the area while it is moved. */
+  let moving: { show(outline: Point[]): void; remove(): void } | undefined;
+  /** Let go of the area, once `update` has put it on the map again. */
+  const stopMoving = (update: () => void) => {
+    held = stopDrawing = drawing = undefined;
+    panel.classList.remove("moving");
+    update();
+    onceShapeShows(moving!.remove); // Any sooner, and it would flicker.
+  };
+  let target: { shape: Shape; outline: Point[]; middle: Point } | undefined;
+  const handle = createHandle(map, {
+    start(byKeyboard) {
+      const entry = chosen!;
+      held = entry;
+      drawing = "move";
+      entry.origin ??= {
+        outline: toOutline(addPoints(entry.outline.flatMap(([lng, lat]) => toGrid(lng, lat)))),
+        middle: entry.middle,
+      };
+      target = undefined;
+      moving = drawMoving(map, COLORS[entry.slot]!);
+      moving.show(entry.outline);
+      stopDrawing = moving.remove;
+      drawAreas();
+      if (!byKeyboard) panel.classList.add("moving"); // It would be in the way.
+    },
+    move(to) {
+      const { shape, origin } = held!;
+      const circle = "circle" in shape && { ...shape.circle, center: to };
+      const outline = circle ? circleOutline(circle) : moveOutline(origin!.outline, origin!.middle, to);
+      const ring = outline?.flatMap(([lng, lat]) => toGrid(lng, lat));
+      // Too near a pole, or too wide there: leave it where it last fit.
+      if (outline && ring && !isWiderThanWorld(ring)) {
+        target = { shape: circle ? { circle } : { ring }, outline, middle: to };
+        moving!.show(outline);
+      }
+      return target?.middle ?? held!.middle;
+    },
+    drop() {
+      const entry = held!;
+      const to = target;
+      if (!to) return stopMoving(drawAreas);
+      if ("circle" in to.shape) {
+        const circle = tidyCircle(to.shape.circle);
+        const moved = { origin: entry.origin, middle: circle.center };
+        return stopMoving(() => accept({ circle }, circleOutline(circle)!, entry, moved));
+      }
+      const [left, top, right, bottom] = edges(toOutline(to.shape.ring));
+      const [[x0, y0], [x1, y1]] = [toGrid(left, top), toGrid(right, bottom)];
+      const ring = tidyRing(to.shape.ring, Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / 2000);
+      stopMoving(() => accept({ ring }, toOutline(ring), entry, { origin: entry.origin, middle: to.middle }));
+    },
+    cancel: () => cancelDrawing(),
+  });
 
   /** Replace the areas with a link's. */
   const place = ({ shapes, names }: NonNullable<ReturnType<typeof readLink>>): Entry[] => {
     chosen = undefined;
-    entries = shapes.map((shape, slot) => ({ shape, outline: outlineOf(shape)!, slot, name: names[slot] }));
+    entries = shapes.map((shape, slot) => {
+      const outline = outlineOf(shape)!;
+      return { shape, outline, middle: middle(outline), slot, name: names[slot] };
+    });
     return entries;
   };
 
@@ -646,6 +710,7 @@ function start(): void {
   const startDrawing = (tool: "line" | "circle", title: string, brief: string): string => {
     stopDrawing?.();
     drawing = tool;
+    handle.hide();
     panel.classList.add("drawing");
     panel.classList.remove("stroke");
     result.classList.remove("several");
@@ -717,6 +782,7 @@ function start(): void {
   compareButton.addEventListener("click", (event) => {
     adding = true;
     chosen = undefined;
+    drawAreas();
     // Start with the tool used last. The other one is a tap away.
     if ("circle" in entries.at(-1)!.shape) startCircle(event.detail === 0);
     else startLine();
@@ -855,6 +921,7 @@ function start(): void {
         "text-field": ["get", "name"],
         "text-font": ["Noto Sans Bold"],
         "text-size": 16,
+        "text-offset": ["case", ["get", "chosen"], ["literal", [0, 2.25]], ["literal", [0, 0]]],
         "text-allow-overlap": true,
         "text-ignore-placement": true,
       },

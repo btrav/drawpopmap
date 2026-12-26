@@ -2,7 +2,7 @@
 
 Draw a freehand shape or a circle anywhere on a world map and see how many people live inside it. In the US it counts 2020 Census blocks. Elsewhere it shows an estimate. [How we count](https://benjamintravis.com/drawpopmap/how-we-count.html) explains how far to trust each.
 
-**Status:** early. It covers the whole world. You can compare up to four areas, and Share sends a link that shows the same shapes and numbers.
+**Status:** early. It covers the whole world. You can move a shape somewhere else at its true size, compare up to four areas, and Share sends a link that shows the same shapes and numbers.
 
 ## Run it
 

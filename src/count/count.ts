@@ -38,6 +38,16 @@ export function toGrid(lng: number, lat: number): [number, number] {
   return [((lng + 180) / 360) * GRID_SIZE, y * GRID_SIZE];
 }
 
+/** Grid units back to longitude and latitude. */
+function toLngLat(x: number, y: number): [lng: number, lat: number] {
+  const lat = Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / GRID_SIZE)));
+  return [(x / GRID_SIZE) * 360 - 180, (lat * 180) / Math.PI];
+}
+
+/** A ring as a list of points. */
+export const toOutline = (ring: Ring) =>
+  Array.from({ length: ring.length / 2 }, (_, i) => toLngLat(ring[i * 2]!, ring[i * 2 + 1]!));
+
 /** Tiles that the ring's line passes through, by key, with the edges in each. */
 function tilesOnLine(ring: Ring, zoom: number): Map<number, number[]> {
   const across = 2 ** zoom;
