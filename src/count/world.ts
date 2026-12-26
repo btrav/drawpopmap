@@ -1,4 +1,4 @@
-import { contains, sharedArea, signedArea, type Ring } from "./area";
+import { clipToSquare, contains, sharedArea, signedArea, type Ring } from "./area";
 import { readCells } from "./cells";
 import {
   byPeople,
@@ -128,19 +128,25 @@ export async function countWorld(ring: Ring, world: World, maxTiles = Infinity):
   return total;
 }
 
-async function countTile(ring: Ring, { x, y, edges }: CutTile, size: number, loadTile: LoadTile) {
+async function countTile(ring: Ring, { x, y }: CutTile, size: number, loadTile: LoadTile) {
   const data = await loadTile(x, y);
   if (!data) throw new Error(`World tile ${x}/${y} is missing`);
   const { people, corners } = readCells(data, x, y, ZOOM);
-  const lasso = ringInTile(ring, x, y, size);
-  const nearby = edges.map((v, i) => v - (i % 2 ? y : x) * size);
+  // Squares can stick out of the tile, so keep the ring for a tile's width around it too.
+  const lasso = clipToSquare(ring, (x - 1) * size, (y - 1) * size, 3 * size).map(
+    (value, i) => value - (i % 2 ? y : x) * size,
+  );
+  const edges: number[] = [];
+  for (let i = 0, j = lasso.length - 2; i < lasso.length; j = i, i += 2) {
+    edges.push(lasso[j]!, lasso[j + 1]!, lasso[i]!, lasso[i + 1]!);
+  }
   let population = 0;
   for (let i = 0; i < people.length; i++) {
     const square = corners.subarray(i * 8, i * 8 + 8);
     const left = Math.min(square[0]!, square[6]!);
     const right = Math.max(square[2]!, square[4]!);
     const [top, bottom] = [square[1]!, square[5]!];
-    if (lineTouchesBox(nearby, left, top, right, bottom)) {
+    if (lineTouchesBox(edges, left, top, right, bottom)) {
       const share = Math.abs(sharedArea(lasso, square) / signedArea(square));
       if (share > 1e-9) population += people[i]! * Math.min(1, share); // Less is only rounding.
     } else if (contains(lasso, (left + right) / 2, (top + bottom) / 2)) {

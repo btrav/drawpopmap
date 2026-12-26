@@ -1,12 +1,12 @@
 /**
- * Serves the national data files from private R2 storage.
+ * Serves the US and world data files from private R2 storage.
  *
  * This Worker is the only way in, and that is what keeps the bill at zero: on the Workers
  * Free plan Cloudflare stops it at 100,000 requests a day, about 3 million a month, well
  * under R2's 10 million free reads. Never make more than one R2 read per request, make the
  * bucket public, or move to the Paid plan without rethinking this.
  */
-const PATH = /^\/drawpopmap\/(us\/[\w.-]+)$/;
+const PATH = /^\/drawpopmap\/((?:us|world)\/[\w.-]+)$/;
 const ORIGIN = /^(https:\/\/benjamintravis\.com|http:\/\/localhost:\d+)$/;
 const MAX_PIECE = 8_000_000;
 

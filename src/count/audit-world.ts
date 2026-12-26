@@ -28,7 +28,7 @@ async function check(worker: number) {
       let sum = 0;
       for (const [j, p] of people.entries()) {
         sum += p;
-        // A square trimmed to nothing could never be counted when a line cuts its tile.
+        // A square with no area could never be counted when a line cuts its tile.
         if (Math.abs(signedArea(corners.subarray(j * 8, j * 8 + 8))) < 1) found.flat++;
       }
       // Each part of the world has its own tiles, so no tile can be listed twice.

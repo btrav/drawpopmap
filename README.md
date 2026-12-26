@@ -1,6 +1,6 @@
 # DrawPopMap
 
-Draw a freehand shape or a circle on a US map and see how many people live inside it, using 2020 Census blocks.
+Draw a freehand shape or a circle anywhere on a world map and see how many people live inside it. In the US it counts 2020 Census blocks. Elsewhere it shows an estimate.
 
 **Status:** early. You can draw a shape or circle anywhere in the 50 states and DC. Share sends a link that shows the same shape and number.
 
@@ -44,7 +44,7 @@ npm run trial 08                # compares the browser counter with those
 
 ### The rest of the world
 
-Not on the site yet. `python pipeline/world.py` downloads the [GHS-POP](https://registry.opendata.aws/ghs-pop/) world population grid for 2020 (6 GB) and packs it into `public/data/world/` in about 5 minutes. It leaves out the 50 states and DC, along the Census Bureau's own outline, so shapes across the border count each side once. It checks that every other country keeps its total. `npm run audit:world` then reads every tile back. To see the result on the map, start the site with `VITE_WORLD=1 npm run dev`.
+`python pipeline/world.py` downloads the [GHS-POP](https://registry.opendata.aws/ghs-pop/) world population grid for 2020 (6 GB) and packs it into `public/data/world/` in about 5 minutes. It leaves out the 50 states and DC, along the Census Bureau's own outline, so shapes across the border count each side once. It checks that every other country keeps its total. `npm run audit:world` then reads every tile back. To see the result on the map, start the site with `VITE_WORLD=1 npm run dev`.
 
 These are estimates, made by spreading census totals over buildings seen by satellite. They are much less exact than US block counts, above all for small areas.
 
@@ -52,7 +52,7 @@ These are estimates, made by spreading census totals over buildings seen by sate
 
 `.github/workflows/publish.yml` publishes the site to GitHub Pages after every change to `main`.
 
-The national data is too big for GitHub Pages, so it sits in a private Cloudflare R2 bucket called `drawpopmap`, in the folder `us/`. [`worker/data.js`](worker/data.js) is a Cloudflare Worker that serves it read-only at `data.benjamintravis.com/drawpopmap/`. On Cloudflare's Workers Free plan it stops at 100,000 requests a day, so the data can't run up a bill. Both are updated by hand: upload `manifest.json` last, and keep the old files for a day so open pages still work.
+The data is too big for GitHub Pages, so it sits in a private Cloudflare R2 bucket called `drawpopmap`, in the folders `us/` and `world/`. [`worker/data.js`](worker/data.js) is a Cloudflare Worker that serves it read-only at `data.benjamintravis.com/drawpopmap/`. On Cloudflare's Workers Free plan it stops at 100,000 requests a day, so the data can't run up a bill. Both are updated by hand: upload `manifest.json` last, and keep the old files for a day so open pages still work.
 
 ## Licence and credits
 

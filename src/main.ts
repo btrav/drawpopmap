@@ -153,7 +153,6 @@ function start(): void {
   const linked = readLink(location.hash);
   const region = WORLD_URL ? regionOf(Intl.DateTimeFormat().resolvedOptions().timeZone) : undefined;
   if (region) unitSelect.value = region.unit;
-  if (WORLD_URL) find("#map").ariaLabel = "World map";
   const map = new Map({
     container: "map",
     style: BASE_STYLE_URL,
