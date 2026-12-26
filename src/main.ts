@@ -48,6 +48,7 @@ const brief = find("#brief");
 const note = find("#note");
 const retryButton = find<HTMLButtonElement>("#retry");
 const areaList = find("#areas");
+const ideasButton = find<HTMLButtonElement>("#ideas");
 const exampleBox = find("#examples");
 const exampleList = find("#example-list");
 const nameForm = find<HTMLFormElement>("#name-form");
@@ -79,6 +80,23 @@ const INTRO: Message = {
   title: "How many people live there?",
   brief: "Draw around any place on Earth to find out.",
 };
+
+/** Remember that someone has seen the introduction, so it doesn't greet them every time. */
+const SEEN = "drawpopmap-seen";
+function wasSeen(): boolean {
+  try {
+    return localStorage.getItem(SEEN) !== null;
+  } catch {
+    return false; // Some browsers block it.
+  }
+}
+function rememberSeen(): void {
+  try {
+    localStorage.setItem(SEEN, "1");
+  } catch {
+    // Then they will see it again next time.
+  }
+}
 
 /** Fill the box above the buttons. Screen readers say all of it, or `spoken` if that is given. */
 function show(message: Message, spoken?: string): void {
@@ -305,6 +323,7 @@ function start(): void {
   let entries: Entry[] = [];
   let chosen: Entry | undefined; // The area picked from the list when there are several.
   let linkVersion: string | undefined; // The data that the open link was made with.
+  let introOpen = !wasSeen(); // Whether the introduction and examples show while the map is empty.
   let adding = false; // Whether the shape being drawn joins the others or takes their place.
   let drawing: Tool | "move" | undefined;
   let held: Entry | undefined; // The area being moved, which is off the map until it is dropped.
@@ -379,6 +398,12 @@ function start(): void {
     if (focused >= 0) areaList.children[focused]?.querySelector("button")!.focus();
   };
 
+  /** The introduction has done its job, and stays away until someone asks for the examples. */
+  const closeIntro = () => {
+    introOpen = false;
+    rememberSeen();
+  };
+
   /** Show what is known about the areas, unless one is being drawn. */
   const render = (spoken?: string) => {
     if (drawing) return;
@@ -395,12 +420,14 @@ function start(): void {
     else handle.hide();
     result.classList.toggle("several", several);
     exampleBox.hidden = entries.length > 0;
+    ideasButton.hidden = entries.length > 0;
+    ideasButton.setAttribute("aria-expanded", String(introOpen));
+    if (entries.length) closeIntro();
     buttons.classList.remove("drawing");
     for (const button of Object.values(toolButtons)) {
       button.hidden = several;
       button.removeAttribute("aria-pressed");
     }
-    drawButton.textContent = entries.length ? "Draw" : "Draw a shape";
     clearButton.hidden = !entries.length;
     clearButton.textContent = several ? "Clear all" : "Clear";
     compareButton.textContent = several ? "Add another" : "Compare";
@@ -410,7 +437,11 @@ function start(): void {
       showSize("circle" in chosen.shape ? "circle" : "box", chosen.shape);
       sizeInput.setCustomValidity("");
     } else showSize(undefined);
-    if (!entries.length) return show(INTRO, spoken);
+    if (!entries.length) {
+      show(INTRO, introOpen ? spoken : "");
+      result.hidden = !introOpen;
+      return;
+    }
 
     const outside = entries.some(({ outline }) =>
       outline.some(([x, y]) => x < west || x > east || y < south || y > north),
@@ -746,6 +777,16 @@ function start(): void {
     shareButton.focus(); // The button that was pressed is gone.
     bringIntoView(entries.map(({ outline }) => outline), true);
   };
+  ideasButton.addEventListener("click", () => {
+    introOpen = !introOpen;
+    render();
+  });
+  // Touching the map puts the introduction out of the way.
+  map.getCanvas().addEventListener("pointerdown", () => {
+    if (!introOpen || entries.length || drawing) return;
+    closeIntro();
+    render("");
+  });
   for (const example of EXAMPLES) {
     const button = document.createElement("button");
     button.type = "button";
@@ -780,13 +821,13 @@ function start(): void {
     panel.classList.add("drawing");
     panel.classList.remove("stroke");
     result.classList.remove("several");
-    areaList.hidden = nameForm.hidden = exampleBox.hidden = true;
+    areaList.hidden = nameForm.hidden = exampleBox.hidden = ideasButton.hidden = true;
+    closeIntro();
     buttons.classList.add("drawing");
     for (const [name, button] of Object.entries(toolButtons)) {
       button.hidden = false;
       button.setAttribute("aria-pressed", String(name === tool));
     }
-    drawButton.textContent = "Draw";
     clearButton.hidden = false;
     clearButton.textContent = "Cancel";
     showSize(tool === "line" ? undefined : tool);
