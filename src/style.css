@@ -234,7 +234,7 @@ body {
   white-space: nowrap;
 }
 
-#radius-form {
+#size-form {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -250,7 +250,7 @@ body {
 
 /* Text under 1rem makes iPhones zoom in on the page when it is tapped. */
 #name,
-#radius-form :is(input, select) {
+#size-form :is(input, select) {
   box-sizing: border-box;
   height: 2.5rem;
   padding: 0 0.375rem;
@@ -262,8 +262,19 @@ body {
   font-size: 1rem;
 }
 
-#radius {
+#size,
+#height {
   width: 4rem;
+}
+
+/* Two sizes have to fit where one does. */
+#size-form:has(#height:not([hidden])) {
+  padding-left: 0.625rem;
+
+  #size,
+  #height {
+    width: 3.5rem;
+  }
 }
 
 #buttons {
@@ -287,8 +298,9 @@ body {
   pointer-events: auto;
 }
 
-#buttons #draw,
-#radius-form button {
+#buttons:not(.drawing) #draw,
+#buttons [aria-pressed="true"],
+#size-form button {
   background: #c2185b;
   color: #fff;
 }
@@ -309,7 +321,7 @@ body {
   padding: 0 0.75rem;
 }
 
-#radius-form button {
+#size-form button {
   min-height: 2.5rem;
   padding: 0 1rem;
   box-shadow: none;
@@ -322,6 +334,17 @@ body {
 
 [hidden] {
   display: none !important;
+}
+
+/* Narrow phones: keep the buttons on one line. */
+@media (max-width: 25rem) {
+  #panel #buttons {
+    gap: 0.375rem;
+  }
+
+  #panel #buttons button {
+    padding: 0 1rem;
+  }
 }
 
 /* Wide screens, and phones on their side: the panel goes beside the shape. */

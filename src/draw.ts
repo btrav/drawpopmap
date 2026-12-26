@@ -1,5 +1,6 @@
 import { LngLat, type Map } from "maplibre-gl";
-import { circleOutline, METERS, roundRadius, type Circle, type Point, type Unit } from "./circle";
+import { METERS, roundRadius, type Point, type Unit } from "./circle";
+import { centerOf, outlineOf, type Sized } from "./shape";
 
 /** How wide the line is, both while it is drawn and once it is part of the map. */
 export const LINE_WIDTH = 3;
@@ -9,8 +10,11 @@ const DRAG = 8;
 
 interface Handlers {
   start(point: Point): void;
-  /** Gets the distance in pixels from the last point used. Returns whether this one was used. */
-  move(point: Point, pixels: number): boolean;
+  /**
+   * Gets the distance in pixels from the last point used, and whether Shift is down. Returns
+   * whether this point was used.
+   */
+  move(point: Point, pixels: number, shift: boolean): boolean;
   end(): void;
   cancel(): void;
 }
@@ -121,7 +125,7 @@ function openOverlay(map: Map, color: string, paint: (pen: CanvasRenderingContex
     }
     if (event.pointerId !== pointer) return;
     const pixels = Math.hypot(event.clientX - last.x, event.clientY - last.y);
-    if (on.move(pointAt(event), pixels)) last = { x: event.clientX, y: event.clientY };
+    if (on.move(pointAt(event), pixels, event.shiftKey)) last = { x: event.clientX, y: event.clientY };
   });
   const lift = (event: PointerEvent) => {
     fingers.delete(event.pointerId);
@@ -203,20 +207,21 @@ export function drawLine(
 }
 
 /**
- * Let the person drag a circle out from its center, or tap to say where the center goes.
- * A cross marks the center, starting in the middle of the map. Works like `drawLine`, and
- * `center` tells where the cross is, for a radius that is typed.
+ * Let the person drag out a shape with a size, or tap to say where its center goes. `grow` gives
+ * the shape for a drag, or nothing while it is too small. A cross marks the center, starting in the
+ * middle of the map. Works like `drawLine`, and `center` tells where the cross is, for a size that
+ * is typed.
  */
-export function drawCircle(
+export function drawSized(
   map: Map,
   color: string,
-  unit: () => Unit,
-  on: { change(circle: Circle): void; tap(): void; done(circle: Circle): void },
+  grow: (from: Point, to: Point, evenly: boolean) => Sized | undefined,
+  on: { change(shape: Sized): void; tap(): void; done(shape: Sized): void },
 ): { center: () => Point; remove: () => void } {
   let chosen: Point | undefined;
   let chosenBefore: Point | undefined;
-  let circle: Circle | undefined;
-  const center = (): Point => chosen ?? (map.getCenter().toArray() as Point);
+  let shape: Sized | undefined;
+  const center = (): Point => (shape && centerOf(shape)) ?? chosen ?? (map.getCenter().toArray() as Point);
 
   const paint = (pen: CanvasRenderingContext2D) => {
     const { x, y } = map.project(center());
@@ -226,34 +231,32 @@ export function drawCircle(
       pen.lineTo(x + dx, y + dy);
     }
     pen.stroke();
-    const outline = circle && circleOutline(circle);
+    const outline = shape && outlineOf(shape);
     if (outline) trace(map, pen, outline, true);
   };
   const overlay = openOverlay(map, color, paint, {
     start(point) {
       chosenBefore = chosen;
       chosen = point;
-      circle = undefined;
+      shape = undefined;
       overlay.redraw();
     },
-    move(point, pixels) {
-      const meters = new LngLat(...chosen!).distanceTo(new LngLat(...point));
-      const radius = roundRadius(meters / METERS[unit()]);
-      const next: Circle = { center: chosen!, radius, unit: unit() };
-      // Too near a pole: leave the circle at its biggest.
-      if (pixels < DRAG || radius === 0) circle = undefined;
-      else if (circleOutline(next)) circle = next;
+    move(point, pixels, evenly) {
+      const next = pixels < DRAG ? undefined : grow(chosen!, point, evenly);
+      if (shape && !next) on.tap(); // Back to nothing, so take the size away.
+      // If it doesn't fit on the map, leave it at its biggest.
+      if (!next || outlineOf(next)) shape = next;
       overlay.redraw();
-      if (circle) on.change(circle);
-      return false; // So `pixels` stays the distance from the center.
+      if (shape) on.change(shape);
+      return false; // So `pixels` stays the distance from the start.
     },
     end() {
-      if (!circle) return on.tap();
+      if (!shape) return on.tap();
       overlay.release();
-      on.done(circle);
+      on.done(shape);
     },
     cancel() {
-      circle = undefined;
+      shape = undefined;
       chosen = chosenBefore;
       overlay.redraw();
       on.tap();
@@ -261,4 +264,10 @@ export function drawCircle(
   });
   overlay.redraw();
   return { center, remove: overlay.remove };
+}
+
+/** Grow a circle from its center. */
+export function growCircle(from: Point, to: Point, unit: Unit): Sized | undefined {
+  const radius = roundRadius(new LngLat(...from).distanceTo(new LngLat(...to)) / METERS[unit]);
+  return radius ? { circle: { center: from, radius, unit } } : undefined;
 }

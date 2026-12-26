@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { MIN_RADIUS, type Circle } from "./circle";
 import { signedArea } from "./count/area";
 import { GRID_SIZE, isWiderThanWorld } from "./count/count";
-import { MAX_NAME, readLink, tidyCircle, tidyRing, writeLink } from "./link";
+import { MAX_NAME, readLink, tidyRing, tidySized, writeLink } from "./link";
 import { largestLoop } from "./loop";
 
 /** A wobbly hand-drawn loop. */
@@ -39,8 +39,10 @@ test("a shape drawn after scrolling round the globe is moved back", () => {
   expect(tidyRing(far, 16)).toEqual(tidyRing(line, 16));
 });
 
+const tidied = (circle: Circle) => (tidySized({ circle }) as { circle: Circle }).circle;
+
 test("circles come back exactly", () => {
-  const circle = tidyCircle({ center: [255.0100004, 39.7392358], radius: 7.3, unit: "km" });
+  const circle = tidied({ center: [255.0100004, 39.7392358], radius: 7.3, unit: "km" });
   expect(circle.center).toEqual([-104.99, 39.73924]);
   expect(readLink(writeLink([{ circle }], "abc"))).toMatchObject({ shapes: [{ circle }], version: "abc" });
 });
@@ -78,7 +80,7 @@ test("a link cut short never crashes", () => {
 test("every circle that can be dragged or typed opens from its link", () => {
   for (const unit of ["miles", "km"] as const) {
     for (const radius of [MIN_RADIUS, 0.03, 0.1, 0.42, 7.3, 128, 3300]) {
-      const circle = tidyCircle({ center: [179.99999, 35.6812345], radius, unit });
+      const circle = tidied({ center: [179.99999, 35.6812345], radius, unit });
       expect(readLink(writeLink([{ circle }], "abc"))?.shapes[0], `${radius} ${unit}`).toEqual({ circle });
     }
   }
@@ -132,4 +134,15 @@ test("names stay with their shapes, as short plain text", () => {
 test("a link made before the data was repacked still names the same data", () => {
   const link = "#c=-105,39.7,10km&v=6db3d52f8b-6a5ab34a0f";
   expect(readLink(link)?.version).toBe("c235956f9a-5b20f9a2ed");
+});
+
+test("boxes come back exactly, and damaged ones are refused", () => {
+  const shape = tidySized({ box: { center: [255.0100004, 39.7392358], width: 7.3, height: 0.42, unit: "km" } });
+  const link = writeLink([shape], "abc", ["Downtown"]);
+  expect(link).toBe("#r=-104.99,39.73924,7.3x0.42km&n=Downtown&v=abc");
+  expect(readLink(link)).toMatchObject({ shapes: [shape], names: ["Downtown"] });
+  for (const text of ["-105,40,3km", "-105,40,3x0km", "-105,40,3x5", "-105,84.9,3x500km", "-105,40,x5km", "-105,40,3x5x7km"]) {
+    expect(readLink(`#r=${text}&v=abc`), text).toBeUndefined();
+  }
+  expect(readLink("#c=-105,40,3x5km&v=abc")).toBeUndefined();
 });
