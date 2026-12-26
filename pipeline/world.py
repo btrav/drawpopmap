@@ -117,16 +117,36 @@ def download():
     return outlines
 
 
-def draw_countries(outlines):
-    """A 1 km picture of which country each place is in, only used to check the totals."""
+def split_at_180(shape):
+    """Repair an outline that runs over the 180° line, where longitude jumps from one side to the other."""
+
+    def unwrap(ring):
+        lng, lat = np.asarray(ring.coords).T
+        return np.column_stack([np.unwrap(lng, period=360), lat])
+
+    pieces = []
+    for part in shapely.get_parts(shape):
+        whole = shapely.make_valid(shapely.Polygon(unwrap(part.exterior), [unwrap(r) for r in part.interiors]))
+        for turn in (-360, 0, 360):
+            moved = shapely.transform(whole, lambda points: points + [turn, 0])
+            pieces.append(shapely.intersection(moved, shapely.box(-180, -90, 180, 90)))
+    return shapely.union_all(pieces)
+
+
+def read_countries(outlines):
     info, _, shapes, fields = pyogrio.raw.read(outlines, layer="countries")
     names = fields[list(info["fields"]).index("name")]
-    lng_lat = shapely.make_valid(shapely.from_wkb(shapes))
+    return [*map(str, names)], [split_at_180(s) for s in shapely.from_wkb(shapes)]
+
+
+def draw_countries(outlines):
+    """A 1 km picture of which country each place is in, only used for totals by country."""
+    names, lng_lat = read_countries(outlines)
 
     flat = shapely.transform(lng_lat, project)
     shapes = [(s, i + 1) for i, s in enumerate(flat)]
     np.save(WORK / "countries.npy", rasterize(shapes, KM_SHAPE, transform=KM, dtype="uint16"))
-    return ["(coast and sea)", *map(str, names)]
+    return ["(coast and sea)", *names]
 
 
 def draw_us():

@@ -5,6 +5,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
 import { circleOutline, type Circle, type Point, type Unit } from "./circle";
 import { BASE_STYLE_URL, DATA_SET, DATA_URL, EARLY_TILES, KEPT_TILES, MAX_TILES, WORLD_URL } from "./config";
+import { compare } from "./compare";
 import { signedArea } from "./count/area";
 import { TileCache } from "./count/cache";
 import { countAnywhere, GRID_SIZE, peopledTiles, ringPerWorld, toGrid, type Count, type Grid } from "./count/count";
@@ -184,6 +185,7 @@ function start(): void {
     map.on("render", check);
   };
 
+  let comparison: string | undefined; // For the shape on screen, once it has been counted.
   let latest = 0; // Goes up with every new shape, so an old count can't replace a newer one.
   let stopDrawing: (() => void) | undefined;
   /** Where a typed radius goes: the middle of the last circle, or of the one being drawn. */
@@ -245,8 +247,13 @@ function start(): void {
       const worldVersion = !usData || hasEstimate(elsewhere?.population) ? world?.version : undefined;
       const version = [usData?.version, worldVersion].filter(Boolean).join("-");
       const { title, lines } = describe(us, elsewhere?.population, intro);
+      // A number that is mostly guesswork at the edges isn't worth comparing.
+      const vague = us.high - us.low > us.population / 2;
+      const everyone = us.population + (elsewhere?.population ?? 0);
+      comparison = vague ? undefined : compare(everyone, hasEstimate(elsewhere?.population), outline);
       show(
         title,
+        comparison ?? "",
         ...lines,
         onlyCounts && outside ? `Only ${onlyCounts} is counted from the Census so far.` : "",
         linkVersion !== undefined && linkVersion !== version
@@ -378,7 +385,7 @@ function start(): void {
     // Phones have a good share menu. On computers, copying is quicker.
     if (navigator.share && matchMedia("(pointer: coarse)").matches) {
       try {
-        await navigator.share({ title: "DrawPopMap", text: `${headline.textContent} live in this area`, url });
+        await navigator.share({ title: "DrawPopMap", text: `${headline.textContent} live in this area.${comparison ? ` ${comparison}` : ""}`, url });
         return;
       } catch (error) {
         if ((error as Error).name === "AbortError") return; // They closed the menu.
