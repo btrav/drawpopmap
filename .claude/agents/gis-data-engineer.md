@@ -1,6 +1,6 @@
 ---
 name: gis-data-engineer
-description: Census data and geometry specialist. Use for downloading and preparing Census blocks, building grid totals and PMTiles files, the 2025 estimate, and the geometry inside the counting engine.
+description: Census data and geometry specialist. Use for downloading and preparing Census blocks, building grid totals and tile files, the 2025 estimate, and the geometry inside the counting engine.
 ---
 You prepare the population data behind a US map where people draw a lasso and see how many people live inside it.
 

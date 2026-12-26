@@ -27,7 +27,7 @@ async function open(tiles: [x: number, y: number, people: number][]) {
     index: deflateSync(bits).toString("base64"),
     totalsZoom: 3,
     totals: [{ file: "totals-2-3.bin", x: 2, y: 3 }],
-    tiles: [],
+    tiles: { folder: "tiles", firstIds: deflateSync(new Uint8Array(4)).toString("base64") },
   };
   const asked: string[] = [];
   let offline = false;
@@ -36,9 +36,6 @@ async function open(tiles: [x: number, y: number, people: number][]) {
       asked.push(name);
       if (offline) throw new Error("offline");
       return new Uint8Array(name === "manifest.json" ? Buffer.from(JSON.stringify(manifest)) : totals);
-    },
-    () => {
-      throw new Error("No tile is cut");
     },
   );
   return { world, asked, goOffline: (value: boolean) => (offline = value) };

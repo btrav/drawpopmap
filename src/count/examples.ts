@@ -11,7 +11,7 @@ import { countWorld, openWorld } from "./world";
 
 const usData = await openLocal("us");
 const files = localFiles("world");
-const worldData = await openWorld(files.readSmall, files.openTiles);
+const worldData = await openWorld(files.readFile);
 
 async function count(shape: Shape): Promise<Counts> {
   const outline = "circle" in shape ? circleOutline(shape.circle)! : [];

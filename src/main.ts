@@ -397,7 +397,7 @@ function start(): void {
     ];
     const hasFailed = entries.some(({ failed }) => failed);
     const failure =
-      "Check your connection and try again. If it keeps happening, this free site may have reached its daily limit, which resets at midnight UTC.";
+      "Check your connection and try again.";
     if (!several) {
       const { found } = chosen!;
       if (hasFailed) show({ title: "The count didn't finish", brief: failure, buttons: [retryButton] }, spoken);

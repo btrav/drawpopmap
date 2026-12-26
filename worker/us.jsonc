@@ -1,0 +1,10 @@
+{
+  // Serves public/data/us as plain files. There is no code to run, so requests are free and have
+  // no daily limit. Never add a "main" script or "run_worker_first": those requests count.
+  "name": "drawpopmap-us",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "../public/data/us" },
+  "routes": [{ "pattern": "drawpopmap-us.benjamintravis.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

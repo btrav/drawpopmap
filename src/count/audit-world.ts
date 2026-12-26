@@ -1,44 +1,48 @@
 /** Read every world tile the way the browser does and check it. Run: npm run audit:world */
 import { fork } from "node:child_process";
-import { PMTiles, zxyToTileId } from "pmtiles";
+import { tileIdToZxy } from "pmtiles";
 import { signedArea } from "./area";
 import { readCells } from "./cells";
-import { localFiles } from "./local";
+import { everyTile, localFiles } from "./local";
 import { readTotals } from "./totals";
 
 const WORKERS = 4;
-const { readSmall, openTiles } = localFiles("world");
-const manifest = JSON.parse(new TextDecoder().decode(await readSmall("manifest.json")));
-const files: { firstId: number; lastId: number; tiles: PMTiles }[] = manifest.tiles.map(
-  (t: { file: string; firstId: number; lastId: number }) => ({ ...t, tiles: new PMTiles(openTiles(t.file)) }),
-);
+const { readFile } = localFiles("world");
+const manifest = JSON.parse(new TextDecoder().decode(await readFile("manifest.json")));
 
-/** Check one worker's share of the tiles. */
-async function check(worker: number) {
-  const found = { tiles: 0, wrong: 0, squares: 0, flat: 0, population: 0, listed: 0 };
+/** The people that the totals list for each tile. */
+async function readListed() {
+  const listed = new Map<number, number>();
+  let repeated = 0;
   for (const { file, x: partX, y: partY } of manifest.totals) {
-    const { zoom, keys, thousandths } = await readTotals(await readSmall(file), 10);
+    const { zoom, keys, thousandths } = await readTotals(await readFile(file), 10);
     const shift = 2 ** (zoom - manifest.totalsZoom);
-    const end = Math.floor((keys.length * (worker + 1)) / WORKERS);
-    for (let i = Math.floor((keys.length * worker) / WORKERS); i < end; i++) {
-      const [x, y] = [keys[i]! % 2 ** zoom, Math.floor(keys[i]! / 2 ** zoom)];
-      const id = zxyToTileId(zoom, x, y);
-      const holder = files.find((f) => f.firstId <= id && id <= f.lastId)!;
-      const { people, corners } = readCells((await holder.tiles.getZxy(zoom, x, y))!.data, x, y, zoom);
-      let sum = 0;
-      for (const [j, p] of people.entries()) {
-        sum += p;
-        // A square with no area could never be counted when a line cuts its tile.
-        if (Math.abs(signedArea(corners.subarray(j * 8, j * 8 + 8))) < 1) found.flat++;
-      }
-      // Each part of the world has its own tiles, so no tile can be listed twice.
-      const misplaced = Math.floor(x / shift) !== partX || Math.floor(y / shift) !== partY;
-      if (misplaced || Math.abs(sum - thousandths[i]! / 1000) > 0.01) found.wrong++;
-      found.tiles++;
-      found.squares += people.length;
-      found.population += sum;
-      found.listed += thousandths[i]! / 1000;
+    for (const [i, key] of keys.entries()) {
+      const misplaced = Math.floor((key % 2 ** zoom) / shift) !== partX || Math.floor(key / 2 ** zoom / shift) !== partY;
+      if (misplaced || listed.has(key)) repeated++;
+      listed.set(key, thousandths[i]! / 1000);
     }
+  }
+  return { listed, repeated };
+}
+
+/** Check one worker's share of the tile files. */
+async function check(worker: number) {
+  const { listed } = await readListed();
+  const found = { tiles: 0, wrong: 0, squares: 0, flat: 0, population: 0 };
+  for await (const [id, data] of everyTile("world", worker, WORKERS)) {
+    const [zoom, x, y] = tileIdToZxy(id);
+    const { people, corners } = readCells(data, x, y, zoom);
+    let sum = 0;
+    for (const [j, p] of people.entries()) {
+      sum += p;
+      // A square with no area could never be counted when a line cuts its tile.
+      if (Math.abs(signedArea(corners.subarray(j * 8, j * 8 + 8))) < 1) found.flat++;
+    }
+    if (!(Math.abs(sum - (listed.get(y * 2 ** zoom + x) ?? NaN)) <= 0.01)) found.wrong++;
+    found.tiles++;
+    found.squares += people.length;
+    found.population += sum;
   }
   return found;
 }
@@ -58,12 +62,12 @@ if (process.send) {
     }),
   );
   const sum = (key: keyof Found) => parts.reduce((total, part) => total + part[key], 0);
-  let stored = 0;
-  for (const { tiles } of files) stored += (await tiles.getHeader()).numAddressedTiles;
+  const { listed, repeated } = await readListed();
+  const total = [...listed.values()].reduce((a, b) => a + b, 0);
   console.log(
-    `${sum("tiles")} tiles listed, ${stored} stored, ${sum("wrong")} wrong\n` +
+    `${listed.size} tiles listed, ${repeated} misplaced, ${sum("tiles")} stored, ${sum("wrong")} wrong\n` +
       `${sum("squares")} squares, ${sum("flat")} with no area\n` +
-      `population ${sum("population").toFixed(1)} in the tiles, ${sum("listed").toFixed(1)} in the totals`,
+      `population ${sum("population").toFixed(1)} in the tiles, ${total.toFixed(1)} in the totals`,
   );
-  process.exitCode = sum("wrong") || sum("flat") || stored !== sum("tiles") ? 1 : 0;
+  process.exitCode = repeated || sum("wrong") || sum("flat") || sum("tiles") !== listed.size ? 1 : 0;
 }

@@ -13,7 +13,7 @@ export class Refused extends Error {
   }
 }
 
-async function attempt(url: string, options: RequestInit, wanted: number): Promise<Uint8Array<ArrayBuffer>> {
+async function attempt(url: string, options: RequestInit): Promise<Uint8Array<ArrayBuffer>> {
   const control = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const wait = () => {
@@ -23,7 +23,7 @@ async function attempt(url: string, options: RequestInit, wanted: number): Promi
   wait();
   try {
     const response = await fetch(url, { ...options, signal: control.signal });
-    if (response.status !== wanted) throw new Refused(response.status, url);
+    if (response.status !== 200) throw new Refused(response.status, url);
     const pieces: Uint8Array[] = [];
     let size = 0;
     const reader = response.body!.getReader();
@@ -45,14 +45,14 @@ async function attempt(url: string, options: RequestInit, wanted: number): Promi
   }
 }
 
-/** Download a file or a piece of one, trying once more if the connection drops or stalls. */
-export async function download(url: string, options: RequestInit = {}, wanted = 200) {
+/** Download a file, trying once more if the connection drops or stalls. */
+export async function download(url: string, options: RequestInit = {}) {
   try {
-    return await attempt(url, options, wanted);
+    return await attempt(url, options);
   } catch (error) {
     // Asking again won't bring back a missing file.
     if (error instanceof Refused && error.status < 500) throw error;
     await new Promise((done) => setTimeout(done, PAUSE));
-    return attempt(url, options, wanted);
+    return attempt(url, options);
   }
 }

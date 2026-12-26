@@ -6,9 +6,10 @@ A quick last step that only reads what prepare.py saved in data/prepared/, so th
 change without working through the blocks again. Writes to public/data/<us or state>/:
   manifest.json         names the other files, and says which tiles are in which file
   totals.<hash>.bin     how many people are in each tile, see encode_totals
-  tiles-1.<hash>.pmtiles, -2 and so on, each with a continuous range of PMTiles tile ids
+  tiles-<hash>/         the tiles, in small files of neighbors, see write_packs
+  _headers              how Cloudflare should serve these files
 
-The hash is of the file's contents, so browsers can keep a file forever.
+Hashes depend on what is in the files, so browsers can keep a file forever.
 
 A tile on a state border holds blocks from every state it touches. Each block in a tile has
 its population (p). A piece of a split block also has its share of the block's land (s) and
@@ -16,22 +17,36 @@ the block's id, so that the pieces can be matched up again.
 """
 
 import argparse
+import base64
 import gzip
 import hashlib
 import json
 import math
 import shutil
 import time
+import zlib
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
-from pmtiles.tile import Compression, TileType, zxy_to_tileid
-from pmtiles.writer import Writer
+from pmtiles.tile import zxy_to_tileid
 
 from common import LEAF, SITE_DATA, TILE_SIZE, expand, official_counts, saved_folder
 
-MAX_FILE = 512e6  # Cloudflare's free plan caches files up to this size.
+PACK = 48_000  # Put about this many bytes of tiles in a file. Smaller files mean smaller downloads.
+MAX_FILES = 19_900  # Cloudflare's free plan serves up to 20,000 files.
 HASH = 10  # Letters of a file's SHA-256 to put in its name.
+
+# How Cloudflare should serve the files. Only the manifest keeps its name when the data changes.
+HEADERS = """/*
+  Access-Control-Allow-Origin: *
+  X-Content-Type-Options: nosniff
+/manifest.json
+  Cache-Control: public, max-age=60
+/totals*
+  Cache-Control: public, max-age=31536000, immutable
+/tiles-*
+  Cache-Control: public, max-age=31536000, immutable
+"""
 
 # One piece of a block, as saved by prepare.py. "block" is the Census GEOID, so another
 # number per block (such as a 2025 estimate) can be looked up here without preparing again.
@@ -88,9 +103,8 @@ def encode_totals(tx, ty, people, unit=1000):
     # Round the running total, not each tile, so that rounding never adds up.
     people = np.diff(np.rint(np.cumsum(people[order]) * unit), prepend=0)
     assert people.max() < 2**32, "a tile has too many people to store"
-    planes = lambda v: v.astype("<u4").view(np.uint8).reshape(-1, 4).T.tobytes()
     head = np.array([LEAF, len(key)], "<u4").tobytes()
-    data = head + planes(np.diff(key[order], prepend=0)) + planes(people)
+    data = head + bytes_in_planes(np.diff(key[order], prepend=0)) + bytes_in_planes(people)
     return gzip.compress(data, 9, mtime=0), people.sum() / unit
 
 
@@ -126,43 +140,72 @@ def check_official(pieces, states):
     print(f"{len(want):,} counties and {len(states)} states match the official counts")
 
 
-def write_file(folder, number, tx, ty, ids, tiles, tile_type, metadata):
-    """Write tiles, given in the order of their ids, as one file. Returns its name and tile sizes."""
-    sizes = []
-    path = folder / f"tiles-{number}.pmtiles"
-    with open(path, "wb") as f:
-        writer = Writer(f)
-        for tile_id, data in zip(ids.tolist(), tiles):
-            sizes.append(len(data))
-            writer.write_tile(tile_id, data)
-        lon = lambda x: int((x / 2**LEAF * 360 - 180) * 1e7)
-        lat = lambda y: int(
-            math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / 2**LEAF)))) * 1e7
-        )
-        writer.finalize(
-            {
-                "tile_type": tile_type,
-                "tile_compression": Compression.GZIP,
-                "min_zoom": LEAF,
-                "max_zoom": LEAF,
-                "min_lon_e7": lon(tx.min()),
-                "min_lat_e7": lat(ty.max() + 1),
-                "max_lon_e7": lon(tx.max() + 1),
-                "max_lat_e7": lat(ty.min()),
-                "center_zoom": LEAF,
-                "center_lon_e7": lon(tx.mean()),
-                "center_lat_e7": lat(ty.mean()),
-            },
-            metadata,
-        )
-    assert path.stat().st_size < MAX_FILE, f"{path.name} is too big"
-    with open(path, "rb") as f:
-        digest = hashlib.file_digest(f, "sha256").hexdigest()[:HASH]
-    return path.rename(folder / f"tiles-{number}.{digest}.pmtiles").name, sizes
+def bytes_in_planes(numbers):
+    """Numbers as 4 bytes each: all their lowest bytes, then all second bytes and so on."""
+    return np.asarray(numbers, "<u4").view(np.uint8).reshape(-1, 4).T.tobytes()
 
 
-def write_tiles(states, folder, number, first, last):
-    """Write the tiles with ids from first to last as one file. Returns its name and tile sizes."""
+def write_packs(folder, ids, tiles):
+    """Write gzipped tiles, given in id order, in files of neighbors named after their first id.
+
+    A file is gzipped as a whole. Inside are the number of tiles n, n gaps between tile ids
+    (starting from the file's name), n sizes, then the tiles themselves.
+    Returns each file's first id and hash, a hash of each tile, and the size of each tile.
+    """
+    files, hashes, sizes, waiting = [], [], [], []
+
+    def save():
+        first = waiting[0][0]
+        gaps = np.diff([i for i, _ in waiting], prepend=first)
+        head = np.array([len(waiting)], "<u4").tobytes() + bytes_in_planes(gaps)
+        head += bytes_in_planes([len(t) for _, t in waiting])
+        data = gzip.compress(head + b"".join(t for _, t in waiting), 9, mtime=0)
+        (folder / f"{first}.bin").write_bytes(data)
+        files.append((first, hashlib.sha256(data).hexdigest()))
+        waiting.clear()
+
+    filled = 0
+    for tile_id, tile in zip(ids.tolist(), tiles):
+        if waiting and filled + len(tile) > PACK:
+            save()
+            filled = 0
+        waiting.append((tile_id, gzip.decompress(tile)))
+        hashes.append(hashlib.sha256(b"%d " % tile_id + waiting[-1][1]).digest()[:16])
+        filled += len(tile)
+        sizes.append(len(tile))
+    save()
+    return files, b"".join(hashes), sizes
+
+
+def finish(folder, written, totals_names, about):
+    """Write the manifest and the web headers.
+
+    The version is of the people data, so packing the same tiles in other files doesn't change
+    it. The folder's name does change then, because browsers keep the files.
+    """
+    files, hashes, sizes = zip(*written)
+    files = [f for part in files for f in part]
+    assert len(files) <= MAX_FILES, f"{len(files):,} tile files are too many"
+    version = hashlib.sha256("".join(totals_names).encode() + b"".join(hashes)).hexdigest()[:HASH]
+    every = "".join(f"{first} {digest} " for first, digest in files)
+    tiles = f"tiles-{hashlib.sha256(every.encode()).hexdigest()[:HASH]}"
+    (folder / "tiles").rename(folder / tiles)
+    first_ids = bytes_in_planes(np.diff([first for first, _ in files], prepend=0))
+    packed = base64.b64encode(zlib.compress(first_ids, 9)).decode()
+    manifest = {"version": version, **about, "tiles": {"folder": tiles, "firstIds": packed}}
+    (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (folder / "_headers").write_text(HEADERS)
+    sizes = np.concatenate(sizes)
+    q = np.percentile(sizes, [50, 95, 100]) / 1000
+    stored = [path.stat().st_size for path in (folder / tiles).iterdir()]
+    print(
+        f"{len(sizes):,} tiles, kB median {q[0]:.1f}, 95th {q[1]:.0f}, largest {q[2]:.0f}; "
+        f"in {len(stored):,} files, {sum(stored) / 1e6:.0f} MB, largest {max(stored) / 1e3:.0f} kB"
+    )
+
+
+def write_tiles(states, folder, first, last):
+    """Write the tiles with ids from first to last. See write_packs."""
     pieces, state = load_pieces(states)
     tx, ty, ids, tile = group_tiles(pieces)
     order = np.argsort(tile, kind="stable")  # Keeps the order of blocks within a tile.
@@ -179,10 +222,7 @@ def write_tiles(states, folder, number, first, last):
                 features.append((shape, people, None if share == 1 else share, block))
             yield encode_tile(features, TILE_SIZE)
 
-    layers = {"vector_layers": [{"id": "blocks", "fields": {"p": "Number", "s": "Number"}}]}
-    return write_file(
-        folder, number, tx[mine], ty[mine], ids[mine], encoded(), TileType.MVT, layers
-    )
+    return write_packs(folder / "tiles", ids[mine], encoded())
 
 
 def package(states, name):
@@ -191,7 +231,7 @@ def package(states, name):
     check_official(pieces, states)
     folder = SITE_DATA / name
     shutil.rmtree(folder, ignore_errors=True)
-    folder.mkdir(parents=True)
+    (folder / "tiles").mkdir(parents=True)
 
     tx, ty, ids, tile = group_tiles(pieces)
     people = np.bincount(tile, pieces["population"] * pieces["share"])
@@ -199,34 +239,20 @@ def package(states, name):
     totals_name = f"totals.{hashlib.sha256(totals).hexdigest()[:HASH]}.bin"
     (folder / totals_name).write_bytes(totals)
 
-    # Tiles end up smaller than the shapes in them, so files with up to 0.9 * MAX_FILE of
-    # shapes are small enough.
+    # Share the work out by the size of the shapes.
     filled = np.cumsum(np.bincount(tile, pieces["size"]))
-    count = math.ceil(filled[-1] / (MAX_FILE * 0.9))
-    cuts = np.searchsorted(filled, filled[-1] * np.arange(1, count) / count)
-    groups = np.split(ids, cuts)
-    first, last = [int(g[0]) for g in groups], [int(g[-1]) for g in groups]
-    numbers = range(1, count + 1)
+    count = min(3, len(ids))
+    groups = np.split(ids, np.searchsorted(filled, filled[-1] * np.arange(1, count) / count))
+    groups = [g for g in groups if len(g)]
+    jobs = [(states, folder, int(g[0]), int(g[-1])) for g in groups]
     with ProcessPoolExecutor(3) as pool:
-        written = pool.map(write_tiles, [states] * count, [folder] * count, numbers, first, last)
-        names, sizes = zip(*written)
-    tiles = [{"file": n, "firstId": a, "lastId": b} for n, a, b in zip(names, first, last)]
-    version = hashlib.sha256("".join([totals_name, *names]).encode()).hexdigest()[:HASH]
-    manifest = {"version": version, "totals": totals_name, "tiles": tiles}
-    (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        written = list(pool.map(write_tiles, *zip(*jobs)))
+    finish(folder, written, [totals_name], {"totals": totals_name})
 
     low, high = np.full(len(ids), len(states)), np.zeros(len(ids), int)
     np.minimum.at(low, tile, state)
     np.maximum.at(high, tile, state)
-    sizes = np.concatenate(sizes)
-    q = np.percentile(sizes, [50, 95, 100]) / 1000
-    print(
-        f"{len(sizes):,} tiles ({np.count_nonzero(low < high):,} with more than one state), "
-        f"{sizes.sum() / 1e6:.1f} MB; "
-        f"tile kB median {q[0]:.1f}, 95th {q[1]:.0f}, largest {q[2]:.0f}"
-    )
-    for path in sorted(folder.iterdir()):
-        print(f"{name}/{path.name}: {path.stat().st_size / 1e6:.3f} MB")
+    print(f"{np.count_nonzero(low < high):,} tiles with more than one state")
     print(f"population in tile totals: {kept:,.3f}; {time.time() - start:.0f} s")
 
 

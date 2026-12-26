@@ -52,7 +52,12 @@ These are estimates, made by spreading census totals over buildings seen by sate
 
 `.github/workflows/publish.yml` publishes the site to GitHub Pages after every change to `main`.
 
-The data is too big for GitHub Pages, so it sits in a private Cloudflare R2 bucket called `drawpopmap`, in the folders `us/` and `world/`. [`worker/data.js`](worker/data.js) is a Cloudflare Worker that serves it read-only at `data.benjamintravis.com/drawpopmap/`. On Cloudflare's Workers Free plan it stops at 100,000 requests a day, so the data can't run up a bill. Both are updated by hand: upload `manifest.json` last, and keep the old files for a day so open pages still work.
+The data is too big for GitHub Pages, so two Cloudflare Workers serve it as plain files: `drawpopmap-us` and `drawpopmap-world`, each at that name on `benjamintravis.com`. They run no code, so [requests are free and unlimited](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/), even on the Workers Free plan. That plan allows 20,000 files in each, which is why the pipeline packs neighboring tiles together. To publish new data, use the settings in [`worker/`](worker/):
+
+```sh
+npx wrangler deploy --config worker/us.jsonc
+npx wrangler deploy --config worker/world.jsonc
+```
 
 ## Licence and credits
 

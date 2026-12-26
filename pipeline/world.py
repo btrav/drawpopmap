@@ -12,7 +12,8 @@ Writes to public/data/world/:
   manifest.json              names the other files, as for the US, plus "format": "cells" and
                              where in the world there is anything to count
   totals-<x>-<y>.<hash>.bin  tenths of people in each tile, one file per zoom 3 tile of the world
-  tiles-<n>.<hash>.pmtiles   the peopled squares in each tile, see encode_tiles
+  tiles-<hash>/              the peopled squares in each tile, see encode_tiles and write_packs
+  _headers                   how Cloudflare should serve these files
 """
 
 import base64
@@ -32,12 +33,12 @@ import numpy as np
 import pyogrio
 import rasterio
 import shapely
-from pmtiles.tile import TileType, zxy_to_tileid
+from pmtiles.tile import zxy_to_tileid
 from rasterio.features import rasterize
 from rasterio.windows import Window
 
 from common import DATA, LEAF, SITE_DATA, STATES
-from package import HASH, MAX_FILE, encode_totals, write_file
+from package import HASH, encode_totals, finish, write_packs
 
 SOURCE = (
     "https://jrc-ghsl.s3.eu-central-1.amazonaws.com/ghs-pop/r2023a/54009/100m/2020/"
@@ -358,7 +359,7 @@ def tile_ids(keys):
     return [zxy_to_tileid(LEAF, k % 2**LEAF, k >> LEAF) for k in keys.tolist()]
 
 
-def save_group(folder, number, group):
+def save_group(folder, group):
     """group: rows of (tile id, tile key, band, position, size) in id order."""
     files = {int(b): open(WORK / f"{b}.bin", "rb") for b in np.unique(group[:, 2])}
 
@@ -367,11 +368,7 @@ def save_group(folder, number, group):
             files[band].seek(position)
             yield files[band].read(size)
 
-    key = group[:, 1]
-    about = {"attribution": "GHS-POP R2023A, European Commission, Joint Research Centre"}
-    return write_file(
-        folder, number, key % 2**LEAF, key >> LEAF, group[:, 0], tiles(), TileType.UNKNOWN, about
-    )
+    return write_packs(folder / "tiles", group[:, 0], tiles())
 
 
 def main():
@@ -429,13 +426,11 @@ def main():
 
     folder = SITE_DATA / "world"
     shutil.rmtree(folder, ignore_errors=True)
-    folder.mkdir(parents=True)
+    (folder / "tiles").mkdir(parents=True)
     filled = np.cumsum(table[:, 4])
-    count = math.ceil(filled[-1] / (MAX_FILE * 0.9))
-    groups = np.split(table, np.searchsorted(filled, filled[-1] * np.arange(1, count) / count))
-    with ProcessPoolExecutor(2) as pool:
-        written = pool.map(save_group, [folder] * count, range(1, count + 1), groups)
-        file_names, sizes = zip(*written)
+    groups = np.split(table, np.searchsorted(filled, filled[-1] * np.arange(1, WORKERS) / WORKERS))
+    with ProcessPoolExecutor(WORKERS) as pool:
+        written = list(pool.map(save_group, [folder] * WORKERS, groups))
     clock(f"{len(table):,} tiles written")
 
     tx, ty = keys % 2**LEAF, keys >> LEAF
@@ -454,27 +449,17 @@ def main():
     down = LEAF - INDEX_ZOOM
     peopled[(ty >> down) * 2**INDEX_ZOOM + (tx >> down)] = True
     index = zlib.compress(np.packbits(peopled, bitorder="little").tobytes(), 9)
-    every = "".join([*(p["file"] for p in parts), *file_names])
-    manifest = {
-        "version": hashlib.sha256(every.encode()).hexdigest()[:HASH],
+    about = {
         "format": "cells",
         "indexZoom": INDEX_ZOOM,
         "index": base64.b64encode(index).decode(),
         "totalsZoom": PART_ZOOM,
         "totals": parts,
-        "tiles": [
-            {"file": n, "firstId": int(g[0, 0]), "lastId": int(g[-1, 0])}
-            for n, g in zip(file_names, groups)
-        ],
     }
-    (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    sizes = np.concatenate(sizes) / 1000
-    q = np.percentile(sizes, [50, 95, 100])
-    clock(f"tile kB median {q[0]:.1f}, 95th {q[1]:.0f}, largest {q[2]:.0f}")
+    finish(folder, written, [p["file"] for p in parts], about)
     print(f"busiest tile: {totals.max() / UNIT:,.0f} people")
     whole = lambda pattern: sum(f.stat().st_size for f in folder.glob(pattern)) / 1e6
     biggest = max(f.stat().st_size for f in folder.glob("totals*")) / 1e3
-    print(f"tiles {whole('tiles*'):.0f} MB in {count} files")
     print(f"totals {whole('totals*'):.2f} MB in {len(parts)} files, largest {biggest:.0f} kB")
 
 
