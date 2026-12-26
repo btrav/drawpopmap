@@ -9,14 +9,12 @@ each row of squares follows a line of latitude and every square covers the same 
 The US is left out, because its own blocks are counted instead. See split_border.
 
 Writes to public/data/world/:
-  manifest.json              names the other files, as for the US, plus "format": "cells" and
-                             where in the world there is anything to count
-  totals-<x>-<y>.<hash>.bin  tenths of people in each tile, one file per zoom 3 tile of the world
-  tiles-<hash>/              the peopled squares in each tile, see encode_tiles and write_packs
-  _headers                   how Cloudflare should serve these files
+  manifest.json     names the other files, as for the US
+  totals-<hash>/    how many people are in each tile, see write_totals
+  tiles-<hash>/     the peopled squares in each tile, see encode_tiles and write_packs
+  _headers          how Cloudflare should serve these files
 """
 
-import base64
 import hashlib
 import json
 import math
@@ -38,7 +36,7 @@ from rasterio.features import rasterize
 from rasterio.windows import Window
 
 from common import DATA, LEAF, SITE_DATA, STATES
-from package import HASH, encode_totals, finish, write_packs
+from package import finish, write_packs, write_totals
 
 SOURCE = (
     "https://jrc-ghsl.s3.eu-central-1.amazonaws.com/ghs-pop/r2023a/54009/100m/2020/"
@@ -61,8 +59,6 @@ KM = rasterio.Affine(10 * CELL, 0, WEST, 0, -10 * CELL, NORTH)  # For 1 km pictu
 KM_SHAPE = (18_000, 36_082)
 UNIT = 10  # People are stored in tenths.
 BAND = 8  # Rows of tiles to work on at once.
-PART_ZOOM = 3
-INDEX_ZOOM = 8
 WORKERS = 4
 
 
@@ -434,33 +430,10 @@ def main():
     clock(f"{len(table):,} tiles written")
 
     tx, ty = keys % 2**LEAF, keys >> LEAF
-    shift = LEAF - PART_ZOOM
-    part, parts, saved = (ty >> shift) * 2**PART_ZOOM + (tx >> shift), [], 0
-    for p in np.unique(part):
-        mine = part == p
-        data, people = encode_totals(tx[mine], ty[mine], totals[mine] / UNIT, UNIT)
-        x, y = int(p) % 2**PART_ZOOM, int(p) >> PART_ZOOM
-        name = f"totals-{x}-{y}.{hashlib.sha256(data).hexdigest()[:HASH]}.bin"
-        (folder / name).write_bytes(data)
-        parts.append({"file": name, "x": x, "y": y})
-        saved += people
-    assert abs(saved - after.sum()) < 0.01, "the totals do not add up"
-    peopled = np.zeros(4**INDEX_ZOOM, bool)  # One bit for each tile of the world, row by row.
-    down = LEAF - INDEX_ZOOM
-    peopled[(ty >> down) * 2**INDEX_ZOOM + (tx >> down)] = True
-    index = zlib.compress(np.packbits(peopled, bitorder="little").tobytes(), 9)
-    about = {
-        "format": "cells",
-        "indexZoom": INDEX_ZOOM,
-        "index": base64.b64encode(index).decode(),
-        "totalsZoom": PART_ZOOM,
-        "totals": parts,
-    }
-    finish(folder, written, [p["file"] for p in parts], about)
+    regions = write_totals(folder, tx, ty, totals / UNIT, UNIT)
+    assert abs(sum(regions["people"]) - after.sum()) < 0.01, "the totals do not add up"
+    finish(folder, written, regions)
     print(f"busiest tile: {totals.max() / UNIT:,.0f} people")
-    whole = lambda pattern: sum(f.stat().st_size for f in folder.glob(pattern)) / 1e6
-    biggest = max(f.stat().st_size for f in folder.glob("totals*")) / 1e3
-    print(f"totals {whole('totals*'):.2f} MB in {len(parts)} files, largest {biggest:.0f} kB")
 
 
 if __name__ == "__main__":

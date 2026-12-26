@@ -3,23 +3,17 @@ import { fork } from "node:child_process";
 import { tileIdToZxy } from "pmtiles";
 import { signedArea } from "./area";
 import { readCells } from "./cells";
-import { everyTile, localFiles } from "./local";
-import { readTotals } from "./totals";
+import { everyTile, openLocal } from "./local";
 
 const WORKERS = 4;
-const { readFile } = localFiles("world");
-const manifest = JSON.parse(new TextDecoder().decode(await readFile("manifest.json")));
 
 /** The people that the totals list for each tile. */
 async function readListed() {
   const listed = new Map<number, number>();
   let repeated = 0;
-  for (const { file, x: partX, y: partY } of manifest.totals) {
-    const { zoom, keys, thousandths } = await readTotals(await readFile(file), 10);
-    const shift = 2 ** (zoom - manifest.totalsZoom);
+  for (const { keys, thousandths } of await (await openLocal("world")).everyGrid()) {
     for (const [i, key] of keys.entries()) {
-      const misplaced = Math.floor((key % 2 ** zoom) / shift) !== partX || Math.floor(key / 2 ** zoom / shift) !== partY;
-      if (misplaced || listed.has(key)) repeated++;
+      if (listed.has(key)) repeated++;
       listed.set(key, thousandths[i]! / 1000);
     }
   }
@@ -65,7 +59,7 @@ if (process.send) {
   const { listed, repeated } = await readListed();
   const total = [...listed.values()].reduce((a, b) => a + b, 0);
   console.log(
-    `${listed.size} tiles listed, ${repeated} misplaced, ${sum("tiles")} stored, ${sum("wrong")} wrong\n` +
+    `${listed.size} tiles listed, ${repeated} repeated, ${sum("tiles")} stored, ${sum("wrong")} wrong\n` +
       `${sum("squares")} squares, ${sum("flat")} with no area\n` +
       `population ${sum("population").toFixed(1)} in the tiles, ${total.toFixed(1)} in the totals`,
   );

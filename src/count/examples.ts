@@ -6,16 +6,15 @@ import { readLink } from "../link";
 import type { Counts } from "../result";
 import { outlineOf, type Shape } from "../shape";
 import { countAnywhere, toGrid } from "./count";
-import { localFiles, openLocal } from "./local";
-import { countWorld, openWorld } from "./world";
+import { openLocal } from "./local";
+import { countWorld } from "./world";
 
 const usData = await openLocal("us");
-const files = localFiles("world");
-const worldData = await openWorld(files.readFile);
+const worldData = await openLocal("world");
 
 async function count(shape: Shape): Promise<Counts> {
   const ring = "ring" in shape ? shape.ring : outlineOf(shape)!.flatMap(([lng, lat]) => toGrid(lng, lat));
-  const us = await countAnywhere(ring, usData.grid, usData.loadTile, MAX_TILES);
+  const us = await countAnywhere(ring, usData, MAX_TILES);
   const { population: world } = await countWorld(ring, worldData, MAX_TILES);
   // Name the same data versions as the site does, or a shared link would say that the data changed.
   return { us, world, versions: [us.population ? usData.version : null, world ? worldData.version : null] };

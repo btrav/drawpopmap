@@ -1,14 +1,28 @@
 import { zxyToTileId } from "pmtiles";
 import { fromBase64, readNumbers, unzip } from "./bytes";
-import type { Grid, LoadTile } from "./count";
+import type { Ring } from "./area";
+import { classifyTiles, peopledTiles, ZOOM, type Grid, type LoadTile, type Tiles } from "./count";
 import { download } from "./download";
 import { readTotals } from "./totals";
 
-/** What manifest.json says. File names are relative to it. */
+/** What manifest.json says. File names are relative to it. See pipeline/package.py. */
 interface Manifest {
   version: string;
-  totals: string;
+  regions: Regions;
   tiles: TileFiles;
+}
+
+/**
+ * How many people live in each region, which is a tile of the zoom given here. There is a file
+ * for each with its totals by smaller tile, named after its key.
+ */
+interface Regions {
+  folder: string;
+  zoom: number;
+  /** The files' numbers are people times this. */
+  unit: number;
+  keys: number[];
+  people: number[];
 }
 
 /**
@@ -26,7 +40,12 @@ export type ReadFile = (name: string) => Promise<Uint8Array<ArrayBuffer>>;
 export interface Data {
   /** Changes whenever any of the data does. */
   version: string;
-  grid: Grid;
+  /** Find which tiles a ring goes around and which it passes through. */
+  tilesFor: (ring: Ring) => Promise<Tiles>;
+  /** Load the totals of the regions that a line passes through. */
+  gridsOn: (line: Ring) => Promise<Grid[]>;
+  /** The totals of every region. */
+  everyGrid: () => Promise<Grid[]>;
   loadTile: LoadTile;
 }
 
@@ -35,15 +54,43 @@ const KEPT_FILES = 100;
 
 /** Open a set of data files, given a way to read them. */
 export async function openData(readFile: ReadFile): Promise<Data> {
-  const manifest = JSON.parse(new TextDecoder().decode(await readFile("manifest.json"))) as Manifest;
-  if (typeof manifest?.version !== "string" || typeof manifest.totals !== "string") {
+  const { version, regions, tiles } = JSON.parse(new TextDecoder().decode(await readFile("manifest.json"))) as Manifest;
+  if (typeof version !== "string" || !Array.isArray(regions?.keys) || regions.keys.length !== regions.people?.length) {
     throw new Error("The data manifest is damaged");
   }
-  const [firstIds, grid] = await Promise.all([
-    readFirstIds(manifest.tiles),
-    readFile(manifest.totals).then((file) => readTotals(file)),
-  ]);
-  return { version: manifest.version, grid, loadTile: tileLoader(manifest.tiles, firstIds, grid.zoom, readFile) };
+  const firstIds = await readFirstIds(tiles);
+  const outer: Grid = {
+    zoom: regions.zoom,
+    keys: Uint32Array.from(regions.keys),
+    thousandths: Float64Array.from(regions.people, (people) => people * 1000),
+  };
+  const grids = new Map<number, Promise<Grid>>();
+  const gridOf = (region: number) => {
+    let grid = grids.get(region);
+    if (!grid) {
+      grid = readFile(`${regions.folder}/${region}.bin`).then((file) => readTotals(file, regions.unit));
+      grids.set(region, grid);
+      grid.catch(() => grids.delete(region)); // Let the next shape try again.
+    }
+    return grid;
+  };
+  const load = (places: Iterable<{ x: number; y: number }>) =>
+    Promise.all([...places].map(({ x, y }) => gridOf(y * 2 ** regions.zoom + x)));
+  return {
+    version,
+    async tilesFor(ring) {
+      // Regions fully inside need only their sum.
+      const around = classifyTiles(ring, outer);
+      const parts = (await load(around.cut)).map((grid) => classifyTiles(ring, grid));
+      return {
+        inside: parts.reduce((sum, { inside }) => sum + inside, around.inside),
+        cut: parts.flatMap(({ cut }) => cut),
+      };
+    },
+    gridsOn: (line) => load(peopledTiles(line, outer).map(([x, y]) => ({ x, y }))),
+    everyGrid: () => Promise.all(regions.keys.map(gridOf)),
+    loadTile: tileLoader(tiles, firstIds, readFile),
+  };
 }
 
 /** The first tile ID in each tile file, in rising order. */
@@ -58,10 +105,10 @@ export async function readFirstIds(tiles: TileFiles): Promise<Uint32Array> {
 }
 
 /** A way to load any tile. Gives nothing for a tile that isn't in the data. */
-export function tileLoader({ folder }: TileFiles, firstIds: Uint32Array, zoom: number, readFile: ReadFile): LoadTile {
+export function tileLoader({ folder }: TileFiles, firstIds: Uint32Array, readFile: ReadFile): LoadTile {
   const files = new Map<number, Promise<Map<number, Uint8Array>>>();
   return async (x, y) => {
-    const id = zxyToTileId(zoom, x, y);
+    const id = zxyToTileId(ZOOM, x, y);
     const next = firstIds.findIndex((firstId) => firstId > id);
     const first = firstIds[(next < 0 ? firstIds.length : next) - 1];
     if (first === undefined) return undefined;

@@ -1,25 +1,20 @@
 import type { Feature } from "geojson";
 import { Map, NavigationControl, setWorkerUrl, type GeoJSONSource } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import "maplibre-gl/dist/maplibre-gl.css";
-import "./style.css";
 import { COLORS, overlapNote, sideBySide } from "./areas";
 import { boxBetween } from "./box";
 import type { Point, Unit } from "./circle";
-import { BASE_STYLE_URL, DATA_SET, DATA_URL, EARLY_TILES, KEPT_TILES, MAX_TILES, WORLD_URL } from "./config";
+import { edges, findPeople, loadTiles, prepare } from "./client";
+import { BASE_STYLE_URL, DATA_SET, WORLD_URL } from "./config";
 import { compare } from "./compare";
 import { signedArea } from "./count/area";
-import { TileCache } from "./count/cache";
-import { countAnywhere, GRID_SIZE, isWiderThanWorld, peopledTiles, ringPerWorld, toGrid, toOutline, type Count, type Grid } from "./count/count";
-import { openDataAt } from "./count/data";
+import { GRID_SIZE, isWiderThanWorld, toGrid, toOutline } from "./count/count";
 import { COUNTED, EXAMPLES, type Example } from "./examples";
-import { Refused } from "./count/download";
-import { countWorld, openWorldAt, type World } from "./count/world";
 import { drawLine, drawMoving, drawSized, growCircle, LINE_WIDTH } from "./draw";
 import { createHandle } from "./handle";
 import { MAX_SHAPES, readLink, tidyName, tidyRing, tidySized, writeLink } from "./link";
 import { addPoints, moveOutline } from "./move";
-import { nearUS, regionOf } from "./region";
+import { regionOf } from "./region";
 import { describe, hasEstimate, type Counts, type Result } from "./result";
 import { centerOf, outlineOf, sizeOf, withCenter, type Shape, type Sized } from "./shape";
 
@@ -154,96 +149,27 @@ const toolOf = (shape: Shape) => ("ring" in shape ? "line" : "circle" in shape ?
 const { bounds, onlyCounts } = DATA_SET;
 const [west, south, east, north] = bounds;
 
-interface Data {
-  version: string;
-  grid: Grid;
-  tiles: TileCache;
-}
-let data: Data | undefined;
-let dataRequest: Promise<Data> | undefined;
-
-function loadData(): Promise<Data> {
-  dataRequest ??= openDataAt(new URL(DATA_URL, location.href))
-    .then(({ version, grid, loadTile }) => (data = { version, grid, tiles: new TileCache(loadTile, KEPT_TILES) }))
-    .catch((error: unknown) => {
-      dataRequest = undefined; // Let the next shape try again.
-      throw error;
-    });
-  return dataRequest;
-}
-
-/** After the data files are replaced, a page that was already open has to look up the new ones. */
-function forgetData(): void {
-  data = dataRequest = worldData = worldRequest = undefined;
-}
-
-const NOBODY: Count = { population: 0, low: 0, high: 0, tilesLoaded: 0, tilesApproximated: 0 };
-
-interface WorldData extends World {
-  tiles: TileCache;
-}
-let worldData: WorldData | undefined;
-let worldRequest: Promise<WorldData> | undefined;
-
-/** The world grid, or nothing while it is switched off. */
-function loadWorld(): Promise<WorldData> | undefined {
-  if (!WORLD_URL) return undefined;
-  worldRequest ??= openWorldAt(new URL(WORLD_URL, location.href))
-    .then((world) => {
-      const tiles = new TileCache(world.loadTile, KEPT_TILES);
-      return (worldData = { ...world, tiles, loadTile: (x: number, y: number) => tiles.get(x, y) });
-    })
-    .catch((error: unknown) => {
-      worldRequest = undefined; // Let the next shape try again.
-      throw error;
-    });
-  return worldRequest;
-}
-
 /** How often to start loading tiles while a line is drawn. Tiles asked for together share requests. */
 const EARLY_PAUSE = 200;
+/** A finger that rests for this many milliseconds has slowed down. */
+const SLOW = 80;
 
 /**
  * Start loading tiles as the line enters them, so most are here when the finger lifts.
  * Returns a function to call each time the line grows.
  */
 function loadEarly(): (line: Point[]) => void {
-  let started = 0;
   let used = 0; // Points of the line already dealt with.
   let last = 0;
-  const load = (part: number[], grid: Grid, tiles: TileCache) => {
-    for (const [x, y] of peopledTiles(part, grid)) {
-      if (started >= EARLY_TILES) return;
-      if (tiles.has(x, y)) continue;
-      started++;
-      tiles.get(x, y).catch(() => {}); // Counting asks again, and reports a failure.
-    }
-  };
   return (line) => {
-    if (line.length < used) used = started = 0; // A new line.
+    if (line.length < used) used = 0; // A new line.
     if (performance.now() - last < EARLY_PAUSE) return;
     last = performance.now();
     const there = line.slice(Math.max(0, used - 1));
-    const fresh = [...there, ...there.slice(1, -1).reverse()]; // Back again, or it would be closed with a shortcut.
+    // Back again, or it would be closed with a shortcut.
+    loadTiles([...there, ...there.slice(1, -1).reverse()], used === 0);
     used = line.length;
-    // Without the totals, we don't know which tiles have people.
-    for (const part of ringPerWorld(fresh.flatMap(([lng, lat]) => toGrid(lng, lat)))) {
-      if (data) load(part, data.grid, data.tiles);
-      if (!worldData) continue;
-      const { gridsFor, tiles } = worldData;
-      gridsFor(part).then(
-        (grids) => grids.forEach((grid) => load(part, grid, tiles)),
-        () => {},
-      );
-    }
   };
-}
-
-/** The west, south, east and north edges of an outline. */
-function edges(outline: Point[]): [number, number, number, number] {
-  const lngs = outline.map(([lng]) => lng);
-  const lats = outline.map(([, lat]) => lat);
-  return [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)];
 }
 
 /** The balance point of an outline, for its name. */
@@ -268,9 +194,18 @@ function firstPadding() {
 /** Change what follows "#" in the address without adding a step to the Back button. */
 const setLink = (link: string) => history.replaceState(null, "", location.pathname + location.search + link);
 
-function start(): void {
+/** Show the map, or say why it can't be shown. */
+export function start(): void {
+  try {
+    openMap();
+  } catch (error) {
+    console.error(error);
+    show({ title: "This browser can't show the map", brief: "It needs WebGL, which is unavailable here." });
+  }
+}
+
+function openMap(): void {
   const linked = readLink(location.hash);
-  if (linked) show({ title: "Counting…" }, ""); // The page starts out with the introduction.
   const region = WORLD_URL ? regionOf(Intl.DateTimeFormat().resolvedOptions().timeZone) : undefined;
   if (region) unitSelect.value = region.unit;
   const map = new Map({
@@ -562,22 +497,6 @@ function start(): void {
     bringIntoView(fit ? all : [entry.outline], true);
   };
 
-  const findPeople = async (outline: Point[]): Promise<Counts> => {
-    // Most of the world needs nothing from the US data, so don't download it there.
-    const [usData, world] = await Promise.all([
-      !WORLD_URL || nearUS(edges(outline)) ? loadData() : undefined,
-      loadWorld(),
-    ]);
-    const ring = outline.flatMap(([lng, lat]) => toGrid(lng, lat));
-    const [us, elsewhere] = await Promise.all([
-      usData ? countAnywhere(ring, usData.grid, (x, y) => usData.tiles.get(x, y), MAX_TILES) : NOBODY,
-      world && countWorld(ring, world, MAX_TILES),
-    ]);
-    // A US-only number doesn't change when the world's data does, so its link shouldn't either.
-    const worldVersion = !usData || hasEstimate(elsewhere?.population) ? world?.version : undefined;
-    return { us, world: elsewhere?.population, versions: [usData?.version, worldVersion] };
-  };
-
   /** What to show for the people counted in an outline. */
   const toFound = ({ us, world, versions }: Counts, outline: Point[]): Entry["found"] => {
     const people = us.population + (world ?? 0);
@@ -594,12 +513,7 @@ function start(): void {
     render(entries.length > 1 ? "" : undefined);
     try {
       const { outline } = entry;
-      const counts = await findPeople(outline).catch((error: unknown) => {
-        if (!(error instanceof Refused && error.status === 404)) throw error;
-        forgetData();
-        return findPeople(outline);
-      });
-      entry.found = toFound(counts, outline);
+      entry.found = toFound(await findPeople(outline), outline);
     } catch (error) {
       console.error(error);
       entry.failed = true;
@@ -832,12 +746,8 @@ function start(): void {
     clearButton.textContent = "Cancel";
     showSize(tool === "line" ? undefined : tool);
     show({ title, brief });
-    // Start early; a failure is reported when counting.
     const view = map.getBounds();
-    if (!WORLD_URL || nearUS([view.getWest(), view.getSouth(), view.getEast(), view.getNorth()])) {
-      void loadData().catch(() => {});
-    }
-    void loadWorld()?.catch(() => {});
+    prepare([view.getWest(), view.getSouth(), view.getEast(), view.getNorth()]);
     return COLORS[adding ? freeSlot() : 0]!;
   };
 
@@ -876,8 +786,15 @@ function start(): void {
       const box = boxBetween(from, to, unit(), evenly);
       return box.width && box.height ? { box } : undefined;
     };
+    let slowed: ReturnType<typeof setTimeout> | undefined;
     const { center, remove } = drawSized(map, color, grow, {
       change(shape) {
+        // Once the finger slows down, this is likely the size that will be counted.
+        clearTimeout(slowed);
+        slowed = setTimeout(() => {
+          const outline = outlineOf(shape);
+          if (outline && drawing === tool) loadTiles(outline, true);
+        }, SLOW);
         showSize(tool, shape);
         const isSquare = "box" in shape && shape.box.width === shape.box.height;
         show({ title: sizeOf(shape), brief: isSquare ? "A square. Lift to count." : "Lift to count." }, "");
@@ -1061,11 +978,4 @@ function start(): void {
     if (location.hash.length > 1) openLink(readLink(location.hash));
     else render("");
   });
-}
-
-try {
-  start();
-} catch (error) {
-  console.error(error);
-  show({ title: "This browser can't show the map", brief: "It needs WebGL, which is unavailable here." });
 }

@@ -2,11 +2,12 @@
 import { VectorTile } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
 import { tileIdToZxy } from "pmtiles";
+import { ZOOM } from "./count";
 import { everyTile, openLocal } from "./local";
 
 const [name = "08"] = process.argv.slice(2);
-const { grid } = await openLocal(name);
-const totals = new Map([...grid.keys].map((key, i) => [key, grid.thousandths[i]! / 1000]));
+const grids = await (await openLocal(name)).everyGrid();
+const totals = new Map(grids.flatMap(({ keys, thousandths }) => [...keys].map((key, i) => [key, thousandths[i]! / 1000] as const)));
 const splitShares = new Map<number, number>();
 let whole = 0;
 let population = 0;
@@ -15,7 +16,7 @@ let stored = 0;
 let wrongTiles = 0;
 for await (const [id, data] of everyTile(name)) {
   const [, x, y] = tileIdToZxy(id);
-  const people = totals.get(y * 2 ** grid.zoom + x) ?? NaN;
+  const people = totals.get(y * 2 ** ZOOM + x) ?? NaN;
   const layer = new VectorTile(new PbfReader(data)).layers["blocks"]!;
   let sum = 0;
   for (let j = 0; j < layer.length; j++) {
@@ -32,8 +33,8 @@ for await (const [id, data] of everyTile(name)) {
 }
 const incomplete = [...splitShares.values()].filter((s) => Math.abs(s - 1) > 1e-5).length;
 console.log(
-  `${grid.keys.length} tiles listed, ${stored} stored, ${wrongTiles} that differ from their total\n` +
+  `${totals.size} tiles listed, ${stored} stored, ${wrongTiles} that differ from their total\n` +
     `${whole + splitShares.size} blocks, ${splitShares.size} of them split, ${incomplete} with a piece missing or repeated\n` +
     `population ${population.toFixed(2)} in the tiles, ${listed.toFixed(2)} in the totals`,
 );
-process.exitCode = wrongTiles || incomplete || stored !== grid.keys.length ? 1 : 0;
+process.exitCode = wrongTiles || incomplete || stored !== totals.size ? 1 : 0;

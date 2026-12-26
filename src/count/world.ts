@@ -1,39 +1,7 @@
-import { fromBase64, unzip } from "./bytes";
 import { clipToSquare, contains, sharedArea, signedArea, type Ring } from "./area";
 import { readCells } from "./cells";
-import {
-  byPeople,
-  classifyTiles,
-  GRID_SIZE,
-  lineTouchesBox,
-  ringInTile,
-  ringPerWorld,
-  type CutTile,
-  type Grid,
-  type LoadTile,
-} from "./count";
-import { readFirstIds, tileLoader, webFiles, type ReadFile, type TileFiles } from "./data";
-import { readTotals } from "./totals";
-
-/** What the world's manifest.json says. See pipeline/world.py, which writes it. */
-interface Manifest {
-  version: string;
-  format: "cells";
-  /** Which zoom `indexZoom` tiles have anyone in them, one bit each, compressed. */
-  index: string;
-  indexZoom: number;
-  /** Totals come in a file for each zoom `totalsZoom` tile of the world. */
-  totals: { file: string; x: number; y: number }[];
-  totalsZoom: number;
-  tiles: TileFiles;
-}
-
-export interface World {
-  version: string;
-  /** Load the totals for the parts of the world that a ring touches and that have people. */
-  gridsFor: (ring: Ring) => Promise<Grid[]>;
-  loadTile: LoadTile;
-}
+import { byPeople, GRID_SIZE, lineTouchesBox, ringInTile, ringPerWorld, ZOOM, type CutTile, type LoadTile } from "./count";
+import type { Data } from "./data";
 
 export interface WorldCount {
   population: number;
@@ -41,77 +9,20 @@ export interface WorldCount {
   tilesApproximated: number;
 }
 
-const ZOOM = 12;
-const TOTALS_UNIT = 10;
-
-/** Open the world population grid. It leaves out the US, which has its own data. */
-export async function openWorld(readFile: ReadFile): Promise<World> {
-  const manifest = JSON.parse(new TextDecoder().decode(await readFile("manifest.json"))) as Manifest;
-  if (manifest?.format !== "cells" || !Array.isArray(manifest.totals)) {
-    throw new Error("The world data manifest is damaged");
-  }
-  const { indexZoom, totalsZoom } = manifest;
-  const bits = await unzip(fromBase64(manifest.index), "The world data manifest", "deflate");
-  const firstIds = await readFirstIds(manifest.tiles);
-  if (bits.length !== 4 ** indexZoom / 8) throw new Error("The world data manifest is damaged");
-
-  // Split the index the same way as the totals, to see which totals a ring needs.
-  const parts = manifest.totals.map(({ file, x, y }) => {
-    const across = 2 ** (indexZoom - totalsZoom);
-    const keys: number[] = [];
-    for (let row = y * across; row < (y + 1) * across; row++) {
-      for (let column = x * across; column < (x + 1) * across; column++) {
-        const key = row * 2 ** indexZoom + column;
-        if ((bits[key >> 3]! >> (key & 7)) & 1) keys.push(key);
-      }
-    }
-    const index: Grid = {
-      zoom: indexZoom,
-      keys: Uint32Array.from(keys),
-      thousandths: new Uint32Array(keys.length).fill(1),
-    };
-    return { file, index, grid: undefined as Promise<Grid> | undefined };
-  });
-
-  const gridsFor = (ring: Ring) => {
-    const needed = parts.filter(({ index }) => {
-      const { inside, cut } = classifyTiles(ring, index);
-      return inside > 0 || cut.length > 0;
-    });
-    return Promise.all(
-      needed.map((part) => {
-        part.grid ??= readFile(part.file)
-          .then((data) => readTotals(data, TOTALS_UNIT))
-          .catch((error: unknown) => {
-            part.grid = undefined; // Let the next shape try again.
-            throw error;
-          });
-        return part.grid;
-      }),
-    );
-  };
-  return { version: manifest.version, gridsFor, loadTile: tileLoader(manifest.tiles, firstIds, ZOOM, readFile) };
-}
-
-export function openWorldAt(folder: URL): Promise<World> {
-  return openWorld(webFiles(folder));
-}
-
 /**
  * Count the people that the world grid has inside a ring. Works like countInside, except that
  * squares are never split between tiles. It gives no range: the grid's own error is far bigger
  * than the doubt about squares on the line.
  */
-export async function countWorld(ring: Ring, world: World, maxTiles = Infinity): Promise<WorldCount> {
+export async function countWorld(ring: Ring, world: Pick<Data, "tilesFor" | "loadTile">, maxTiles = Infinity): Promise<WorldCount> {
   const total = { population: 0, tilesLoaded: 0, tilesApproximated: 0 };
   for (const moved of ringPerWorld(ring)) {
-    const tiles = (await world.gridsFor(moved)).map((grid) => classifyTiles(moved, grid));
-    const cut = tiles.flatMap((t) => t.cut).sort(byPeople);
+    const { inside, cut } = await world.tilesFor(moved);
+    cut.sort(byPeople);
     const size = GRID_SIZE / 2 ** ZOOM;
     const detailed = cut.slice(0, maxTiles);
     const counts = await Promise.all(detailed.map((tile) => countTile(moved, tile, size, world.loadTile)));
-    let population = 0;
-    for (const { inside } of tiles) population += inside;
+    let population = inside;
     for (const people of counts) population += people;
     // A line drawn just inside the US border can pass through hundreds of tiles without going
     // around anyone in the grid. If the busiest tiles show that, don't guess about the others.

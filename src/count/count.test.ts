@@ -77,10 +77,11 @@ test("tiles are sorted into inside, cut and outside, the same as checking each o
 });
 
 test("tiles past the limit are counted by area", async () => {
-  const grid = toGridData([[3, 3, 100], [4, 3, 50]]);
-  // Covers all of the first tile and half of the second, from outside the first one's border.
-  const ring = [2.5, 2.5, 4.5, 2.5, 4.5, 4.5, 2.5, 4.5].map((v) => v * SIZE);
-  const count = await countInside(ring, grid, () => Promise.reject(new Error("not needed")), 0);
+  // The shape goes around 100 people, and covers half of a tile with 50.
+  const size = GRID_SIZE / 2 ** 12;
+  const ring = [2.5, 2.5, 4.5, 2.5, 4.5, 4.5, 2.5, 4.5].map((v) => v * size);
+  const tiles = { inside: 100, cut: [{ x: 4, y: 3, people: 50, edges: [] }] };
+  const count = await countInside(ring, tiles, () => Promise.reject(new Error("not needed")), 0);
   expect(count).toEqual({ population: 125, low: 100, high: 150, tilesLoaded: 0, tilesApproximated: 1 });
 });
 
@@ -97,6 +98,6 @@ test("a ring across the edge of the world counts both sides, in any copy of the 
   for (const world of [-2, 0, 1, 3]) {
     const move = world * GRID_SIZE;
     const ring = [left + move, top, right + move, top, right + move, bottom, left + move, bottom];
-    expect((await countAnywhere(ring, grid, never)).population).toBe(57);
+    expect((await countAnywhere(ring, { tilesFor: async (part) => classifyTiles(part, grid), loadTile: never })).population).toBe(57);
   }
 });
