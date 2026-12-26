@@ -11,12 +11,13 @@ import { signedArea } from "./count/area";
 import { TileCache } from "./count/cache";
 import { countAnywhere, GRID_SIZE, isWiderThanWorld, peopledTiles, ringPerWorld, toGrid, type Count, type Grid } from "./count/count";
 import { openDataAt } from "./count/data";
+import { COUNTED, EXAMPLES, type Example } from "./examples";
 import { Refused } from "./count/download";
 import { countWorld, openWorldAt, type World } from "./count/world";
 import { drawCircle, drawLine, LINE_WIDTH } from "./draw";
 import { MAX_SHAPES, readLink, tidyCircle, tidyName, tidyRing, writeLink, type Shape } from "./link";
 import { nearUS, regionOf } from "./region";
-import { describe, hasEstimate, type Result } from "./result";
+import { describe, hasEstimate, type Counts, type Result } from "./result";
 
 // Without this, the production build leaves out the file that MapLibre loads tiles with.
 setWorkerUrl(workerUrl);
@@ -37,6 +38,8 @@ const brief = find("#brief");
 const note = find("#note");
 const retryButton = find<HTMLButtonElement>("#retry");
 const areaList = find("#areas");
+const exampleBox = find("#examples");
+const exampleList = find("#example-list");
 const nameForm = find<HTMLFormElement>("#name-form");
 const nameInput = find<HTMLInputElement>("#name");
 const actions = find("#actions");
@@ -60,6 +63,11 @@ interface Message {
   lines?: string[];
   buttons?: HTMLElement[];
 }
+
+const INTRO: Message = {
+  title: "How many people live there?",
+  brief: "Draw around any place on Earth to find out.",
+};
 
 /** Fill the box above the buttons. Screen readers say all of it, or `spoken` if that is given. */
 function show(message: Message, spoken?: string): void {
@@ -229,6 +237,7 @@ const setLink = (link: string) => history.replaceState(null, "", location.pathna
 
 function start(): void {
   const linked = readLink(location.hash);
+  if (linked) show({ title: "Counting…" }, ""); // The page starts out with the introduction.
   const region = WORLD_URL ? regionOf(Intl.DateTimeFormat().resolvedOptions().timeZone) : undefined;
   if (region) unitSelect.value = region.unit;
   const map = new Map({
@@ -270,7 +279,7 @@ function start(): void {
       comparison: string | undefined;
       people: number;
       isEstimate: boolean;
-      versions: readonly [us?: string, world?: string];
+      versions: Counts["versions"];
     };
     failed?: boolean;
   }
@@ -360,7 +369,7 @@ function start(): void {
 
     panel.classList.remove("drawing", "stroke");
     result.classList.toggle("several", several);
-    result.hidden = !entries.length;
+    exampleBox.hidden = entries.length > 0;
     drawButton.hidden = circleButton.hidden = several;
     switchButton.hidden = true;
     clearButton.hidden = !entries.length;
@@ -375,7 +384,7 @@ function start(): void {
       radiusInput.setCustomValidity("");
       unitSelect.value = unit;
     }
-    if (!entries.length) return;
+    if (!entries.length) return show(INTRO, spoken);
 
     const outside = entries.some(({ outline }) =>
       outline.some(([x, y]) => x < west || x > east || y < south || y > north),
@@ -473,11 +482,12 @@ function start(): void {
     const isInside = left >= 0 && right <= width && top >= 0 && bottom <= height;
     const covered = right > box.left && left < box.right && bottom > box.top && top < box.bottom;
     if (isInside && !covered && size > 40) return;
+    const side = outlines.length > 1 ? 40 : 16; // Names can stick out of small areas.
     // On a wide screen the panel is at the side. Otherwise it is at the bottom.
     const beside = width - box.right > width / 3;
     const padding = beside
       ? { top: 24, left: box.right + 24, right: 56, bottom: 48 }
-      : { top: 16, left: 16, right: 16, bottom: Math.min(height - box.top + 16, height - 136) };
+      : { top: 16, left: side, right: side, bottom: Math.min(height - box.top + 16, height - 136) };
     map.fitBounds(edges(copies.flat()), { padding, maxZoom: 17, animate });
   };
 
@@ -492,7 +502,7 @@ function start(): void {
     bringIntoView(fit ? all : [entry.outline], true);
   };
 
-  const findPeople = async (outline: Point[]) => {
+  const findPeople = async (outline: Point[]): Promise<Counts> => {
     // Most of the world needs nothing from the US data, so don't download it there.
     const [usData, world] = await Promise.all([
       !WORLD_URL || nearUS(edges(outline)) ? loadData() : undefined,
@@ -505,7 +515,17 @@ function start(): void {
     ]);
     // A US-only number doesn't change when the world's data does, so its link shouldn't either.
     const worldVersion = !usData || hasEstimate(elsewhere?.population) ? world?.version : undefined;
-    return { us, world: elsewhere?.population, versions: [usData?.version, worldVersion] as const };
+    return { us, world: elsewhere?.population, versions: [usData?.version, worldVersion] };
+  };
+
+  /** What to show for the people counted in an outline. */
+  const toFound = ({ us, world, versions }: Counts, outline: Point[]): Entry["found"] => {
+    const people = us.population + (world ?? 0);
+    const isEstimate = hasEstimate(world);
+    // A number that is mostly guesswork at the edges isn't worth comparing.
+    const vague = us.high - us.low > us.population / 2;
+    const comparison = vague ? undefined : compare(people, isEstimate, outline);
+    return { ...describe(us, world), comparison, people, isEstimate, versions };
   };
 
   /** Count the people in an area, and show them. */
@@ -514,17 +534,12 @@ function start(): void {
     render(entries.length > 1 ? "" : undefined);
     try {
       const { outline } = entry;
-      const { us, world, versions } = await findPeople(outline).catch((error: unknown) => {
+      const counts = await findPeople(outline).catch((error: unknown) => {
         if (!(error instanceof Refused && error.status === 404)) throw error;
         forgetData();
         return findPeople(outline);
       });
-      const people = us.population + (world ?? 0);
-      const isEstimate = hasEstimate(world);
-      // A number that is mostly guesswork at the edges isn't worth comparing.
-      const vague = us.high - us.low > us.population / 2;
-      const comparison = vague ? undefined : compare(people, isEstimate, outline);
-      entry.found = { ...describe(us, world), comparison, people, isEstimate, versions };
+      entry.found = toFound(counts, outline);
     } catch (error) {
       console.error(error);
       entry.failed = true;
@@ -582,6 +597,33 @@ function start(): void {
     return true;
   };
 
+  /** Replace the areas with a link's. */
+  const place = ({ shapes, names }: NonNullable<ReturnType<typeof readLink>>): Entry[] => {
+    chosen = undefined;
+    entries = shapes.map((shape, slot) => ({ shape, outline: outlineOf(shape)!, slot, name: names[slot] }));
+    return entries;
+  };
+
+  /** Show an example. Its numbers come with the page, so it needs no population data. */
+  const openExample = ({ link, line }: Example) => {
+    for (const [i, entry] of place(readLink(link)!).entries()) {
+      entry.found = toFound(COUNTED[link]![i]!, entry.outline);
+      if (line) entry.found!.comparison = line;
+    }
+    linkVersion = undefined;
+    drawAreas();
+    render();
+    shareButton.focus(); // The button that was pressed is gone.
+    bringIntoView(entries.map(({ outline }) => outline), true);
+  };
+  for (const example of EXAMPLES) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = example.label;
+    button.addEventListener("click", () => openExample(example));
+    exampleList.append(button);
+  }
+
   /** Show the shapes in the address, if it has any. */
   const openLink = (link: ReturnType<typeof readLink>) => {
     if (!link) {
@@ -592,14 +634,7 @@ function start(): void {
       }
       return;
     }
-    const opened = link.shapes.map((shape, slot): Entry => ({
-      shape,
-      outline: outlineOf(shape)!,
-      slot,
-      name: link.names[slot],
-    }));
-    entries = opened;
-    chosen = undefined;
+    const opened = place(link);
     linkVersion = link.version;
     drawAreas();
     void Promise.all(opened.map(count)).then(() => {
@@ -614,7 +649,7 @@ function start(): void {
     panel.classList.add("drawing");
     panel.classList.remove("stroke");
     result.classList.remove("several");
-    drawButton.hidden = circleButton.hidden = areaList.hidden = nameForm.hidden = true;
+    drawButton.hidden = circleButton.hidden = areaList.hidden = nameForm.hidden = exampleBox.hidden = true;
     switchButton.hidden = clearButton.hidden = false;
     switchButton.textContent = tool === "line" ? "Circle instead" : "Freehand instead";
     clearButton.textContent = "Cancel";
@@ -827,6 +862,7 @@ function start(): void {
     });
     drawButton.hidden = circleButton.hidden = false;
     if (location.hash.length > 1) openLink(readLink(location.hash));
+    else render("");
   });
 }
 

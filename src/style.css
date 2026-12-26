@@ -104,10 +104,22 @@ body {
   gap: 0.5rem;
 }
 
+#examples a,
 #detail a {
   display: inline-block;
   padding: 0.75rem 0 0.25rem;
   color: #ad1457;
+}
+
+#examples {
+  margin-top: 0.5rem;
+}
+
+#example-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.375rem;
 }
 
 #actions {
@@ -247,12 +259,16 @@ body {
   box-shadow: none;
 }
 
-#panel #result :is(#actions, #name-form) button {
+#panel #result :is(#actions, #name-form, #example-list) button {
   border: 1px solid #767676;
 }
 
 #panel #actions button {
   padding: 0 1rem;
+}
+
+#panel #example-list button {
+  padding: 0 0.75rem;
 }
 
 #radius-form button {
@@ -289,6 +305,15 @@ body {
 
   #panel #buttons button {
     padding: 0 1rem;
+  }
+
+  /* So that the drawing buttons fit without scrolling. */
+  #headline {
+    font-size: 1.25rem;
+  }
+
+  #examples :is(p, a) {
+    display: none;
   }
 }
 
