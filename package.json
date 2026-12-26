@@ -15,7 +15,8 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build",
     "trial": "vite build --ssr src/count/trial.ts --outDir data/trial --logLevel error && node data/trial/trial.js",
-    "audit": "vite build --ssr src/count/audit.ts --outDir data/trial --logLevel error && node data/trial/audit.js"
+    "audit": "vite build --ssr src/count/audit.ts --outDir data/trial --logLevel error && node data/trial/audit.js",
+    "audit:world": "vite build --ssr src/count/audit-world.ts --outDir data/trial --logLevel error && node data/trial/audit-world.js"
   },
   "dependencies": {
     "@mapbox/vector-tile": "^3.0.0",

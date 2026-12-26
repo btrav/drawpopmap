@@ -2,3 +2,4 @@ numpy==2.5.5
 pmtiles==3.8.2
 pyogrio==0.13.0
 shapely==2.2.0
+rasterio==1.5.2

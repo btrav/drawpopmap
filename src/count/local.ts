@@ -3,7 +3,8 @@ import { open, readFile } from "node:fs/promises";
 import type { Source } from "pmtiles";
 import { openData } from "./data";
 
-export async function openLocal(name: string) {
+/** Ways to read a finished data set's files. */
+export function localFiles(name: string) {
   const folder = `public/data/${name}/`;
   const read = { bytes: 0 };
   const openTiles = (file: string): Source => {
@@ -19,5 +20,10 @@ export async function openLocal(name: string) {
     };
   };
   const readSmall = async (file: string) => new Uint8Array(await readFile(folder + file));
-  return { ...(await openData(readSmall, openTiles)), openTiles, read };
+  return { readSmall, openTiles, read };
+}
+
+export async function openLocal(name: string) {
+  const files = localFiles(name);
+  return { ...(await openData(files.readSmall, files.openTiles)), ...files };
 }

@@ -75,22 +75,23 @@ def encode_tile(features, extent):
     return gzip.compress(field(3, layer), 9, mtime=0)
 
 
-def encode_totals(tx, ty, people):
+def encode_totals(tx, ty, people, unit=1000):
     """Tile totals as gzipped numbers, laid out to compress well.
 
     Inside: the zoom, the number of tiles n, then n gaps between tile keys and n populations
-    times 1,000. The key is y * 4096 + x, in rising order. All are 4-byte whole numbers. The
+    times `unit`. The key is y * 4096 + x, in rising order. All are 4-byte whole numbers. The
     gaps are stored as all their lowest bytes, then all second bytes and so on, and the
     populations likewise.
     """
     key = ty.astype(np.int64) * 2**LEAF + tx
     order = np.argsort(key)
     # Round the running total, not each tile, so that rounding never adds up.
-    people = np.diff(np.rint(np.cumsum(people[order]) * 1000), prepend=0)
+    people = np.diff(np.rint(np.cumsum(people[order]) * unit), prepend=0)
+    assert people.max() < 2**32, "a tile has too many people to store"
     planes = lambda v: v.astype("<u4").view(np.uint8).reshape(-1, 4).T.tobytes()
     head = np.array([LEAF, len(key)], "<u4").tobytes()
     data = head + planes(np.diff(key[order], prepend=0)) + planes(people)
-    return gzip.compress(data, 9, mtime=0), people.sum() / 1000
+    return gzip.compress(data, 9, mtime=0), people.sum() / unit
 
 
 def load_pieces(states):
@@ -125,35 +126,22 @@ def check_official(pieces, states):
     print(f"{len(want):,} counties and {len(states)} states match the official counts")
 
 
-def write_tiles(states, folder, number, first, last):
-    """Write the tiles with ids from first to last as one file. Returns its name and tile sizes."""
-    pieces, state = load_pieces(states)
-    tx, ty, ids, tile = group_tiles(pieces)
-    order = np.argsort(tile, kind="stable")  # Keeps the order of blocks within a tile.
-    ends = np.cumsum(np.bincount(tile))
-    shapes = [np.load(saved_folder(s) / "shapes.npy", mmap_mode="r") for s in states]
-    mine = np.flatnonzero((ids >= first) & (ids <= last))
+def write_file(folder, number, tx, ty, ids, tiles, tile_type, metadata):
+    """Write tiles, given in the order of their ids, as one file. Returns its name and tile sizes."""
     sizes = []
     path = folder / f"tiles-{number}.pmtiles"
     with open(path, "wb") as f:
         writer = Writer(f)
-        for t in mine:
-            features = []
-            for i in order[ends[t - 1] if t else 0 : ends[t]]:
-                _, _, block, people, share, start, size = pieces[i].item()
-                shape = shapes[state[i]][start : start + size].tobytes()
-                features.append((shape, people, None if share == 1 else share, block))
-            data = encode_tile(features, TILE_SIZE)
+        for tile_id, data in zip(ids.tolist(), tiles):
             sizes.append(len(data))
-            writer.write_tile(int(ids[t]), data)
-        tx, ty = tx[mine], ty[mine]
+            writer.write_tile(tile_id, data)
         lon = lambda x: int((x / 2**LEAF * 360 - 180) * 1e7)
         lat = lambda y: int(
             math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / 2**LEAF)))) * 1e7
         )
         writer.finalize(
             {
-                "tile_type": TileType.MVT,
+                "tile_type": tile_type,
                 "tile_compression": Compression.GZIP,
                 "min_zoom": LEAF,
                 "max_zoom": LEAF,
@@ -165,12 +153,36 @@ def write_tiles(states, folder, number, first, last):
                 "center_lon_e7": lon(tx.mean()),
                 "center_lat_e7": lat(ty.mean()),
             },
-            {"vector_layers": [{"id": "blocks", "fields": {"p": "Number", "s": "Number"}}]},
+            metadata,
         )
     assert path.stat().st_size < MAX_FILE, f"{path.name} is too big"
     with open(path, "rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()[:HASH]
     return path.rename(folder / f"tiles-{number}.{digest}.pmtiles").name, sizes
+
+
+def write_tiles(states, folder, number, first, last):
+    """Write the tiles with ids from first to last as one file. Returns its name and tile sizes."""
+    pieces, state = load_pieces(states)
+    tx, ty, ids, tile = group_tiles(pieces)
+    order = np.argsort(tile, kind="stable")  # Keeps the order of blocks within a tile.
+    ends = np.cumsum(np.bincount(tile))
+    shapes = [np.load(saved_folder(s) / "shapes.npy", mmap_mode="r") for s in states]
+    mine = np.flatnonzero((ids >= first) & (ids <= last))
+
+    def encoded():
+        for t in mine:
+            features = []
+            for i in order[ends[t - 1] if t else 0 : ends[t]]:
+                _, _, block, people, share, start, size = pieces[i].item()
+                shape = shapes[state[i]][start : start + size].tobytes()
+                features.append((shape, people, None if share == 1 else share, block))
+            yield encode_tile(features, TILE_SIZE)
+
+    layers = {"vector_layers": [{"id": "blocks", "fields": {"p": "Number", "s": "Number"}}]}
+    return write_file(
+        folder, number, tx[mine], ty[mine], ids[mine], encoded(), TileType.MVT, layers
+    )
 
 
 def package(states, name):
