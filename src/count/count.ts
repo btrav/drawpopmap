@@ -11,7 +11,7 @@ export interface Grid {
   /** Where each tile is, as y * 2^zoom + x. Sorted, so tiles come row by row, west to east. */
   keys: Uint32Array;
   /** Thousandths of people in each tile. Whole numbers, so adding them up never rounds. */
-  thousandths: Uint32Array;
+  thousandths: Uint32Array | Float64Array;
 }
 
 export interface CutTile {

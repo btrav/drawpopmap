@@ -42,6 +42,12 @@ python pipeline/truth.py 08     # counts 300 random lassos the slow, exact way
 npm run trial 08                # compares the browser counter with those
 ```
 
+### The rest of the world
+
+Not on the site yet. `python pipeline/world.py` downloads the [GHS-POP](https://registry.opendata.aws/ghs-pop/) world population grid for 2020 (6 GB) and packs it into `public/data/world/` in about 5 minutes. It checks that every country keeps its total. `npm run audit:world` then reads every tile back.
+
+These are estimates, made by spreading census totals over buildings seen by satellite. They are much less exact than US block counts, above all for small areas.
+
 ## Publishing
 
 `.github/workflows/publish.yml` publishes the site to GitHub Pages after every change to `main`.
@@ -50,4 +56,4 @@ The national data is too big for GitHub Pages, so it sits in a private Cloudflar
 
 ## Licence and credits
 
-Code: [MIT](LICENSE). Population: US Census Bureau, 2020 Census. Background map: [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, data from [OpenStreetMap](https://www.openstreetmap.org/copyright).
+Code: [MIT](LICENSE). Population: US Census Bureau, 2020 Census. World grid: GHS-POP R2023A, European Commission, Joint Research Centre, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), repacked. Background map: [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, data from [OpenStreetMap](https://www.openstreetmap.org/copyright).
