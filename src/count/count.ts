@@ -143,6 +143,19 @@ export function peopledTiles(line: Ring, grid: Grid): [x: number, y: number][] {
     .map((key) => [key % across, Math.floor(key / across)]);
 }
 
+/** The part of a ring inside a tile, measured from the tile's top left. */
+export function ringInTile(ring: Ring, x: number, y: number, size: number): number[] {
+  const clipped = clipToSquare(ring, x * size, y * size, size);
+  for (let i = 0; i < clipped.length; i += 2) {
+    clipped[i]! -= x * size;
+    clipped[i + 1]! -= y * size;
+  }
+  return clipped;
+}
+
+/** Busiest first. Ties go by position, so the same shape always loads the same tiles. */
+export const byPeople = (a: CutTile, b: CutTile) => b.people - a.people || a.x - b.x || a.y - b.y;
+
 interface SplitBlock {
   population: number;
   known: number;
@@ -165,24 +178,15 @@ export async function countInside(
   const size = GRID_SIZE / 2 ** grid.zoom;
   const direction = Math.sign(signedArea(ring));
   const tiles = classifyTiles(ring, grid);
-  // Busiest first. Ties go by position, so the same shape always loads the same tiles.
-  const cutTiles = tiles.cut.sort((a, b) => b.people - a.people || a.x - b.x || a.y - b.y);
+  const cutTiles = tiles.cut.sort(byPeople);
   let population = tiles.inside;
   let below = 0;
   let above = 0;
 
   const splitBlocks = new Map<number, SplitBlock>();
-  const local = (x: number, y: number) => {
-    const clipped = clipToSquare(ring, x * size, y * size, size);
-    for (let i = 0; i < clipped.length; i += 2) {
-      clipped[i]! -= x * size;
-      clipped[i + 1]! -= y * size;
-    }
-    return clipped;
-  };
 
   for (const { x, y, people } of cutTiles.slice(maxTiles)) {
-    const inside = people * Math.min(1, Math.abs(signedArea(local(x, y))) / size ** 2);
+    const inside = people * Math.min(1, Math.abs(signedArea(ringInTile(ring, x, y, size))) / size ** 2);
     population += inside;
     below += inside;
     above += people - inside;
@@ -194,7 +198,7 @@ export async function countInside(
       const data = await loadTile(x, y);
       if (!data) throw new Error(`Tile ${x}/${y} is missing`);
       const layer = new VectorTile(new PbfReader(new Uint8Array(data))).layers["blocks"]!;
-      const lasso = local(x, y);
+      const lasso = ringInTile(ring, x, y, size);
       for (let i = 0; i < layer.length; i++) {
         const block = layer.feature(i);
         const share = block.properties["s"] as number | undefined;
@@ -249,7 +253,8 @@ export async function countInside(
   };
 }
 
-function lineTouchesBox(edges: number[], left: number, top: number, right: number, bottom: number) {
+/** Whether any of the edges, listed as [ax, ay, bx, by, ...], may touch a box. */
+export function lineTouchesBox(edges: number[], left: number, top: number, right: number, bottom: number) {
   for (let i = 0; i < edges.length; i += 4) {
     const ax = edges[i]!;
     const ay = edges[i + 1]!;
@@ -266,9 +271,24 @@ function lineTouchesBox(edges: number[], left: number, top: number, right: numbe
 }
 
 /**
- * Count a ring that may run past the edge of the world, as one across the 180 degree line in
- * Alaska does. Each world it touches is counted on its own, with the ring moved to fit.
+ * A ring may run past the edge of the world, as one across the 180 degree line in Alaska does.
+ * Returns a copy for each world it touches, moved to fit.
  */
+export function ringPerWorld(ring: Ring): number[][] {
+  let west = Infinity;
+  let east = -Infinity;
+  for (let i = 0; i < ring.length; i += 2) {
+    west = Math.min(west, ring[i]!);
+    east = Math.max(east, ring[i]!);
+  }
+  const copies: number[][] = [];
+  for (let start = Math.floor(west / GRID_SIZE) * GRID_SIZE; start < east; start += GRID_SIZE) {
+    copies.push(Array.from(ring, (value, i) => (i % 2 ? value : value - start)));
+  }
+  return copies;
+}
+
+/** Count a ring that may run past the edge of the world. */
 export async function countAnywhere(
   ring: Ring,
   grid: Grid,
@@ -276,14 +296,7 @@ export async function countAnywhere(
   maxTiles = Infinity,
 ): Promise<Count> {
   const total = { population: 0, low: 0, high: 0, tilesLoaded: 0, tilesApproximated: 0 };
-  let west = Infinity;
-  let east = -Infinity;
-  for (let i = 0; i < ring.length; i += 2) {
-    west = Math.min(west, ring[i]!);
-    east = Math.max(east, ring[i]!);
-  }
-  for (let start = Math.floor(west / GRID_SIZE) * GRID_SIZE; start < east; start += GRID_SIZE) {
-    const moved = Array.from(ring, (value, i) => (i % 2 ? value : value - start));
+  for (const moved of ringPerWorld(ring)) {
     const part = await countInside(moved, grid, loadTile, maxTiles);
     for (const key of Object.keys(total) as (keyof Count)[]) total[key] += part[key];
   }
