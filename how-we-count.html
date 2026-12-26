@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Where DrawPopMap’s population numbers come from, and how far to trust them." />
+    <title>How we count – DrawPopMap</title>
+    <link rel="stylesheet" href="/src/page.css" />
+  </head>
+  <body>
+    <main>
+      <p><a href="./">DrawPopMap</a></p>
+      <h1>How we count</h1>
+      <p>
+        In the US, DrawPopMap adds up 2020 Census blocks, so its numbers are close to official counts. Everywhere else
+        it shows an estimate, which can be far off for small or thinly populated places.
+      </p>
+
+      <h2>In the US</h2>
+      <p>
+        The 50 states and Washington, DC are divided into about 8 million census blocks. In a town, a block is often a
+        city block. In the country, it can be many miles wide.
+      </p>
+      <ul>
+        <li><strong>Blocks fully inside your shape</strong> count in full.</li>
+        <li>
+          <strong>Blocks your line cuts through</strong> count by the share of their land inside. If a third of the land
+          is inside, a third of the people are counted.
+        </li>
+        <li>
+          <strong>The “between” range</strong> covers those cut blocks. The low number leaves all their people out, and
+          the high number puts them all in.
+        </li>
+      </ul>
+      <h3>What can make a US number wrong</h3>
+      <ul>
+        <li>
+          <strong>It’s from April 1, 2020.</strong> New neighborhoods and later moves aren’t in it.
+        </li>
+        <li>
+          <strong>People aren’t spread evenly.</strong> We assume they are within a cut block, so one with homes on only
+          one side can be miscounted. The range allows for this.
+        </li>
+        <li>
+          <strong>The Census Bureau changes block counts slightly to protect privacy</strong>, by
+          <a href="https://www2.census.gov/library/publications/decennial/2020/census-briefs/c2020br-08.pdf"
+            >about 5 people per block on average</a
+          >. This mostly evens out over many blocks, but a shape around a few blocks can be off by more than its range
+          suggests. State totals are unchanged.
+        </li>
+      </ul>
+
+      <h2>Everywhere else</h2>
+      <p>
+        We use GHS-POP, a grid from the European Commission. It takes census totals for areas such as districts and
+        spreads the people over the buildings that satellites see, in squares 100 meters wide. The numbers are for 2020.
+        Puerto Rico and the other US territories are counted this way too.
+      </p>
+      <p>
+        Squares your line cuts through count by the share inside. We round estimates to two digits, and show no number
+        under 100 people.
+      </p>
+      <h3>How far off estimates can be</h3>
+      <p>
+        We tested this in the US, where we know the block counts. We spread state totals over buildings, much as grids
+        are made for countries with little census detail, then checked 1,000 circles.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">People shown</th>
+            <th scope="col">Typically off by</th>
+            <th scope="col">1 in 10 off by at least</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>1,000,000+</td><td>5%</td><td>15%</td></tr>
+          <tr><td>100,000+</td><td>15%</td><td>35%</td></tr>
+          <tr><td>10,000+</td><td>20%</td><td>55%</td></tr>
+          <tr><td>1,000+</td><td>30%</td><td>70%</td></tr>
+          <tr><td>100+</td><td>40%</td><td>100%</td></tr>
+        </tbody>
+      </table>
+      <p>
+        We call estimates under 10,000 people weak. The real error depends on the country. It can be smaller where census
+        data is detailed, and larger where it is old or coarse, or where homes are hard to tell from other buildings.
+      </p>
+
+      <h2>Shapes across a US border</h2>
+      <p>
+        Each side is counted once, from its own source, and the result lists both. The line between them is the Census
+        Bureau’s outline of the states. Elsewhere, borders on the map come from the background map. We take no position
+        on disputed areas.
+      </p>
+
+      <h2>How we check</h2>
+      <p>
+        We counted hundreds of random shapes a second way, slowly and in full detail. The site’s numbers matched within
+        0.1%, or within 3 people for small shapes. That shows our adding up is right. It can’t show that the census or
+        the grid is.
+      </p>
+
+      <h2>Your privacy</h2>
+      <p>
+        There are no accounts, cookies or analytics. The counting happens in your browser, and we never receive your
+        shape. Your browser does download map and population data for the area you look at, as with any online map, so the
+        companies that host it can see those requests.
+      </p>
+
+      <h2>Sources</h2>
+      <ul>
+        <li>
+          US people and blocks: <a href="https://www.census.gov/data.html">US Census Bureau</a>, 2020 Census
+          redistricting data and TIGER/Line 2020
+        </li>
+        <li>
+          Everywhere else: <a href="https://registry.opendata.aws/ghs-pop/">GHS-POP R2023A</a>, European Commission,
+          Joint Research Centre, for 2020, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. We
+          repacked it and left out the US.
+        </li>
+        <li>
+          Background map: <a href="https://openfreemap.org">OpenFreeMap</a>, © OpenMapTiles, data from
+          <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>
+        </li>
+        <li>Code: <a href="https://github.com/btrav/drawpopmap">open source on GitHub</a></li>
+      </ul>
+      <p>DrawPopMap isn’t affiliated with or endorsed by the Census Bureau or the European Commission.</p>
+    </main>
+  </body>
+</html>
