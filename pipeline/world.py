@@ -6,12 +6,16 @@ GHS-POP R2023A, from the European Commission's Joint Research Centre, estimates 
 people live in every 100 m square of the world in 2020. It is on the Mollweide projection, where
 each row of squares follows a line of latitude and every square covers the same area.
 
+The US is left out, because its own blocks are counted instead. See split_border.
+
 Writes to public/data/world/:
-  manifest.json              names the other files, as for the US, plus "format": "cells"
+  manifest.json              names the other files, as for the US, plus "format": "cells" and
+                             where in the world there is anything to count
   totals-<x>-<y>.<hash>.bin  tenths of people in each tile, one file per zoom 3 tile of the world
   tiles-<n>.<hash>.pmtiles   the peopled squares in each tile, see encode_tiles
 """
 
+import base64
 import hashlib
 import json
 import math
@@ -32,7 +36,7 @@ from pmtiles.tile import TileType, zxy_to_tileid
 from rasterio.features import rasterize
 from rasterio.windows import Window
 
-from common import DATA, LEAF, SITE_DATA
+from common import DATA, LEAF, SITE_DATA, STATES
 from package import HASH, MAX_FILE, encode_totals, write_file
 
 SOURCE = (
@@ -41,6 +45,9 @@ SOURCE = (
 )
 SOURCE_SHA256 = "28b42908818242fdc0bd690f8a6febce454b3c02765389ff7a4ddd0c21aa9d3b"
 OUTLINES = "https://registry.npmjs.org/world-atlas/-/world-atlas-2.0.2.tgz"  # Natural Earth.
+PEOPLE = 7_840_952_947  # In the whole grid.
+US_OUTLINE = "https://www2.census.gov/geo/tiger/TIGER2020/STATE/tl_2020_us_state.zip"
+US_OUTLINE_SHA256 = "b22aca04fa63faadad6998dbd7c33aa0c612d8f92394d8df097a4f0e6507a97f"
 RAW = DATA / "world"
 GRID = RAW / "ghs_pop_2020_100m.tif"
 WORK = DATA / "prepared" / "world"
@@ -49,9 +56,12 @@ CELL = 100  # Metres along each side of a square.
 WEST, NORTH = -18_041_000, 9_000_000  # Corner of the grid.
 RADIUS = 6_378_137
 BLOCK = 512  # The file stores squares in blocks of this many rows and columns.
+KM = rasterio.Affine(10 * CELL, 0, WEST, 0, -10 * CELL, NORTH)  # For 1 km pictures.
+KM_SHAPE = (18_000, 36_082)
 UNIT = 10  # People are stored in tenths.
 BAND = 8  # Rows of tiles to work on at once.
 PART_ZOOM = 3
+INDEX_ZOOM = 8
 WORKERS = 4
 
 
@@ -73,14 +83,32 @@ def tile_column(row, column):
     return (turn + 0.5) * 2**LEAF
 
 
+def project(points):
+    """Longitudes and latitudes to metres on the Mollweide projection."""
+    lat = np.radians(np.clip(points[:, 1], -89.9, 89.9))
+    theta = lat.copy()
+    for _ in range(30):
+        theta -= (2 * theta + np.sin(2 * theta) - math.pi * np.sin(lat)) / (
+            2 + 2 * np.cos(2 * theta)
+        )
+    x = 2 * math.sqrt(2) / math.pi * RADIUS * np.radians(points[:, 0]) * np.cos(theta)
+    return np.column_stack([x, math.sqrt(2) * RADIUS * np.sin(theta)])
+
+
+def fetch(url, path, sha256):
+    if path.exists():
+        return
+    part = path.with_suffix(".part")
+    subprocess.run(["curl", "-fL", "--retry", "5", "-C", "-", "-o", part, url], check=True)
+    with open(part, "rb") as f:
+        assert hashlib.file_digest(f, "sha256").hexdigest() == sha256, f"{url} has changed"
+    part.rename(path)
+
+
 def download():
     RAW.mkdir(parents=True, exist_ok=True)
-    if not GRID.exists():
-        part = GRID.with_suffix(".part")
-        subprocess.run(["curl", "-fL", "--retry", "5", "-C", "-", "-o", part, SOURCE], check=True)
-        with open(part, "rb") as f:
-            assert hashlib.file_digest(f, "sha256").hexdigest() == SOURCE_SHA256, "bad download"
-        part.rename(GRID)
+    fetch(SOURCE, GRID, SOURCE_SHA256)
+    fetch(US_OUTLINE, RAW / "tl_2020_us_state.zip", US_OUTLINE_SHA256)
     outlines = RAW / "countries-10m.json"
     if not outlines.exists():
         archive, _ = urllib.request.urlretrieve(OUTLINES)
@@ -95,23 +123,105 @@ def draw_countries(outlines):
     names = fields[list(info["fields"]).index("name")]
     lng_lat = shapely.make_valid(shapely.from_wkb(shapes))
 
-    def project(points):
-        lat = np.radians(np.clip(points[:, 1], -89.9, 89.9))
-        theta = lat.copy()
-        for _ in range(30):
-            theta -= (2 * theta + np.sin(2 * theta) - math.pi * np.sin(lat)) / (
-                2 + 2 * np.cos(2 * theta)
-            )
-        x = 2 * math.sqrt(2) / math.pi * RADIUS * np.radians(points[:, 0]) * np.cos(theta)
-        return np.column_stack([x, math.sqrt(2) * RADIUS * np.sin(theta)])
-
     flat = shapely.transform(lng_lat, project)
-    wide = rasterio.Affine(10 * CELL, 0, WEST, 0, -10 * CELL, NORTH)
-    picture = rasterize(
-        [(s, i + 1) for i, s in enumerate(flat)], (18_000, 36_082), transform=wide, dtype="uint16"
-    )
-    np.save(WORK / "countries.npy", picture)
+    shapes = [(s, i + 1) for i, s in enumerate(flat)]
+    np.save(WORK / "countries.npy", rasterize(shapes, KM_SHAPE, transform=KM, dtype="uint16"))
     return ["(coast and sea)", *map(str, names)]
+
+
+def draw_us():
+    """Save a 1 km picture of the US: 0 outside, 1 inside, 2 close to the edge.
+
+    This is the outline of the 50 states and DC from the same edition as the blocks, including
+    their waters, so it holds every block. Puerto Rico and other territories stay in the grid.
+    """
+    path = f"/vsizip/{RAW / 'tl_2020_us_state.zip'}"
+    _, _, shapes, (codes,) = pyogrio.raw.read(path, columns=["STATEFP"])
+    states = shapely.from_wkb(shapes)[np.isin(codes.astype(str), list(STATES))]
+    assert len(states) == len(STATES)
+    # A long straight edge on the map is a curve on this projection, so add points along it.
+    us = shapely.transform(shapely.segmentize(shapely.union_all(states), 0.01), project)
+    us = shapely.make_valid(us)
+    picture = rasterize([(us, 1)], KM_SHAPE, transform=KM, dtype="uint8")
+    edge = rasterize([(us.boundary, 1)], KM_SHAPE, transform=KM, dtype="uint8", all_touched=True)
+    for y, x in np.argwhere(edge):
+        picture[max(0, y - 1) : y + 2, max(0, x - 1) : x + 2] = 2
+    np.save(WORK / "us.npy", picture)
+    return us
+
+
+def read_people(grid, r, c):
+    """The row, column and people of each peopled square in a block of the grid."""
+    window = Window(c * BLOCK, r * BLOCK, BLOCK, BLOCK)
+    data = grid.read(1, window=window.intersection(Window(0, 0, grid.width, grid.height)))
+    y, x = np.nonzero(data > 0)
+    return y + r * BLOCK, x + c * BLOCK, data[y, x]
+
+
+def read_near_us(blocks):
+    """Peopled squares close to the edge of the US, and the number of people well inside it."""
+    picture = np.load(WORK / "us.npy", mmap_mode="r")
+    found, inside = [], 0
+    with rasterio.open(GRID) as grid:
+        for r, c in blocks:
+            row, column, people = read_people(grid, r, c)
+            place = picture[row // 10, column // 10]
+            inside += people[place == 1].sum()
+            near = place == 2
+            found.append(np.column_stack([row[near], column[near], people[near]]))
+    return np.concatenate(found), inside
+
+
+def squares(row, column):
+    x, y = WEST + column * CELL, NORTH - row * CELL
+    return shapely.box(x, y - CELL, x + CELL, y)
+
+
+def split_border(us, busy):
+    """Save the squares near the edge of the US that are outside it, and who lives in them.
+
+    A square across the edge keeps only its share of area outside. Those people move to the
+    nearest peopled square that is fully outside, usually next door. That way a shape that
+    stays inside the US never picks up anyone from the grid.
+    """
+    picture = np.load(WORK / "us.npy", mmap_mode="r")
+    span = BLOCK // 10 + 2
+    blocks = [
+        (r, c)
+        for r, columns in enumerate(busy)
+        for c in columns
+        if picture[r * BLOCK // 10 :, c * BLOCK // 10 :][:span, :span].any()
+    ]
+    with ProcessPoolExecutor(WORKERS) as pool:
+        parts = list(pool.map(read_near_us, [blocks[i::16] for i in range(16)]))
+    near = np.concatenate([p[0] for p in parts])
+    removed = sum(p[1] for p in parts)
+    shape = squares(near[:, 0], near[:, 1])
+    shapely.prepare(us)
+    touches = shapely.intersects(us, shape)
+    within = shapely.contains(us, shape)
+    out, across = near[~touches], np.flatnonzero(touches & ~within)
+    # Cut the outline into 20 km pieces first: measuring against all of it is slow.
+    share = np.zeros(len(across))
+    piece = near[across, :2] // 200
+    for p in np.unique(piece, axis=0):
+        mine = np.flatnonzero((piece == p).all(axis=1))
+        x, y = WEST + p[1] * 200 * CELL, NORTH - p[0] * 200 * CELL
+        nearby = shapely.clip_by_rect(us, x - 1, y - 200 * CELL - 1, x + 200 * CELL + 1, y + 1)
+        nearby = shapely.make_valid(nearby)
+        share[mine] = 1 - shapely.area(shapely.intersection(shape[across[mine]], nearby)) / CELL**2
+    moved = near[across, 2] * share.clip(0, 1)
+    centers = shapely.centroid(squares(out[:, 0], out[:, 1]))
+    (which, target), distance = shapely.STRtree(centers).query_nearest(
+        shapely.centroid(shape[across]), return_distance=True, all_matches=False
+    )
+    far = distance > 2000
+    assert len(which) == len(across)
+    np.add.at(out[:, 2], target[~far], moved[which[~far]])
+    lost = moved[which[far]].sum()  # Nobody else lives across the border here.
+    np.save(WORK / "border.npy", out)
+    removed += near[:, 2].sum() - out[:, 2].sum()
+    return removed, len(across), moved.sum() - lost, lost, distance[~far]
 
 
 def find_people():
@@ -188,17 +298,16 @@ def pack_band(first_row, tiles_down, blocks):
     warnings.filterwarnings("ignore")
     rows = np.flatnonzero((tiles_down >= first_row) & (tiles_down < first_row + BAND))
     lowest, highest = rows[0], rows[-1]
+    us = np.load(WORK / "us.npy", mmap_mode="r")
     found = []
     with rasterio.open(GRID) as grid:
         for r, c in blocks:
-            window = Window(c * BLOCK, r * BLOCK, BLOCK, BLOCK).intersection(
-                Window(0, 0, grid.width, grid.height)
-            )
-            data = grid.read(1, window=window)
-            y, x = np.nonzero(data > 0)
-            y_all = y + r * BLOCK
-            keep = (y_all >= lowest) & (y_all <= highest)
-            found.append((y_all[keep], x[keep] + c * BLOCK, data[y[keep], x[keep]]))
+            row, column, people = read_people(grid, r, c)
+            keep = (row >= lowest) & (row <= highest) & (us[row // 10, column // 10] == 0)
+            found.append((row[keep], column[keep], people[keep]))
+    border = np.load(WORK / "border.npy")
+    border = border[(border[:, 0] >= lowest) & (border[:, 0] <= highest)]
+    found.append((border[:, 0].astype(np.int64), border[:, 1].astype(np.int64), border[:, 2]))
     row, column, people = (np.concatenate(v) for v in zip(*found))
     del found
     if not len(row):
@@ -256,6 +365,12 @@ def main():
 
     busy, tiles_down = find_people()
     clock(f"{sum(map(len, busy)):,} blocks of the grid may have people")
+    removed, across, moved, lost, steps = split_border(draw_us(), busy)
+    clock(
+        f"{removed:,.0f} people left out, nearly all in the US; {across:,} squares cross its edge, and "
+        f"{moved:,.0f} people in them moved out, typically {np.median(steps):.0f} m and at most "
+        f"{steps.max():.0f} m; {lost:.1f} dropped for having no neighbors to join"
+    )
     jobs = []
     for first in range(0, 2**LEAF, BAND):
         rows = np.flatnonzero((tiles_down >= first) & (tiles_down < first + BAND))
@@ -276,6 +391,7 @@ def main():
     wrong = [names[i] for i in np.flatnonzero(off > np.maximum(1, before * 0.001))]
     assert not wrong, f"countries that do not match the grid: {wrong}"
     biggest = ", ".join(f"{names[i]} {before[i] / 1e6:,.1f}M" for i in np.argsort(-before)[:6])
+    assert abs(after.sum() + removed - PEOPLE) < 10, "people went missing"
     clock(f"every country matches the grid; most people: {biggest}")
 
     bands = []
@@ -314,10 +430,16 @@ def main():
         parts.append({"file": name, "x": x, "y": y})
         saved += people
     assert abs(saved - after.sum()) < 0.01, "the totals do not add up"
+    peopled = np.zeros(4**INDEX_ZOOM, bool)  # One bit for each tile of the world, row by row.
+    down = LEAF - INDEX_ZOOM
+    peopled[(ty >> down) * 2**INDEX_ZOOM + (tx >> down)] = True
+    index = zlib.compress(np.packbits(peopled, bitorder="little").tobytes(), 9)
     every = "".join([*(p["file"] for p in parts), *file_names])
     manifest = {
         "version": hashlib.sha256(every.encode()).hexdigest()[:HASH],
         "format": "cells",
+        "indexZoom": INDEX_ZOOM,
+        "index": base64.b64encode(index).decode(),
         "totalsZoom": PART_ZOOM,
         "totals": parts,
         "tiles": [
