@@ -1,0 +1,10 @@
+{
+  // Serves public/data/world as plain files. There is no code to run, so requests are free and have
+  // no daily limit. Never add a "main" script or "run_worker_first": those requests count.
+  "name": "drawpopmap-world",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "../public/data/world" },
+  "routes": [{ "pattern": "drawpopmap-world.benjamintravis.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

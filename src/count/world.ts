@@ -1,3 +1,4 @@
+import { fromBase64, unzip } from "./bytes";
 import { clipToSquare, contains, sharedArea, signedArea, type Ring } from "./area";
 import { readCells } from "./cells";
 import {
@@ -11,7 +12,7 @@ import {
   type Grid,
   type LoadTile,
 } from "./count";
-import { tileLoader, webFiles, type OpenTiles, type ReadFile, type TileFile } from "./data";
+import { readFirstIds, tileLoader, webFiles, type ReadFile, type TileFiles } from "./data";
 import { readTotals } from "./totals";
 
 /** What the world's manifest.json says. See pipeline/world.py, which writes it. */
@@ -24,7 +25,7 @@ interface Manifest {
   /** Totals come in a file for each zoom `totalsZoom` tile of the world. */
   totals: { file: string; x: number; y: number }[];
   totalsZoom: number;
-  tiles: TileFile[];
+  tiles: TileFiles;
 }
 
 export interface World {
@@ -44,15 +45,14 @@ const ZOOM = 12;
 const TOTALS_UNIT = 10;
 
 /** Open the world population grid. It leaves out the US, which has its own data. */
-export async function openWorld(readFile: ReadFile, openTiles: OpenTiles): Promise<World> {
+export async function openWorld(readFile: ReadFile): Promise<World> {
   const manifest = JSON.parse(new TextDecoder().decode(await readFile("manifest.json"))) as Manifest;
-  if (manifest?.format !== "cells" || !Array.isArray(manifest.totals) || !Array.isArray(manifest.tiles)) {
+  if (manifest?.format !== "cells" || !Array.isArray(manifest.totals)) {
     throw new Error("The world data manifest is damaged");
   }
   const { indexZoom, totalsZoom } = manifest;
-  const zipped = Uint8Array.from(atob(manifest.index), (c) => c.charCodeAt(0));
-  const unzipped = new Blob([zipped]).stream().pipeThrough(new DecompressionStream("deflate"));
-  const bits = new Uint8Array(await new Response(unzipped).arrayBuffer());
+  const bits = await unzip(fromBase64(manifest.index), "The world data manifest", "deflate");
+  const firstIds = await readFirstIds(manifest.tiles);
   if (bits.length !== 4 ** indexZoom / 8) throw new Error("The world data manifest is damaged");
 
   // Split the index the same way as the totals, to see which totals a ring needs.
@@ -90,12 +90,11 @@ export async function openWorld(readFile: ReadFile, openTiles: OpenTiles): Promi
       }),
     );
   };
-  return { version: manifest.version, gridsFor, loadTile: tileLoader(manifest.tiles, ZOOM, openTiles) };
+  return { version: manifest.version, gridsFor, loadTile: tileLoader(manifest.tiles, firstIds, ZOOM, readFile) };
 }
 
 export function openWorldAt(folder: URL): Promise<World> {
-  const { readFile, openTiles } = webFiles(folder);
-  return openWorld(readFile, openTiles);
+  return openWorld(webFiles(folder));
 }
 
 /**

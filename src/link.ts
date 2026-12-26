@@ -161,6 +161,9 @@ export function tidyName(text: string): string | undefined {
   return [...plain].slice(0, MAX_NAME).join("").trim() || undefined;
 }
 
+/** Versions in links from the first days of the site, and what the same data is called now. */
+const RENAMED: Record<string, string> = { "6db3d52f8b": "c235956f9a", "6a5ab34a0f": "5b20f9a2ed" };
+
 /** Read a link's shapes, their names and the data version, or nothing if any shape is damaged. */
 export function readLink(
   hash: string,
@@ -180,5 +183,5 @@ export function readLink(
     else return undefined;
     names.push(undefined);
   }
-  return shapes.length ? { shapes, names, version: parts.get("v") ?? "" } : undefined;
+  return shapes.length ? { shapes, names, version: (parts.get("v") ?? "").split("-").map((v) => RENAMED[v] ?? v).join("-") } : undefined;
 }

@@ -20,19 +20,20 @@ const COUNTRY: DataSet = { folder: "us", bounds: [-125, 24.4, -66.9, 49.4] };
 /** `npm run dev` uses Colorado, which is quick to build. The real site uses the whole country. */
 export const DATA_SET = import.meta.env.PROD ? COUNTRY : COLORADO;
 
-/** National files are served by worker/data.js, because they are too big for GitHub Pages. */
-const DATA_BASE_URL = import.meta.env.PROD
-  ? "https://data.benjamintravis.com/drawpopmap/"
-  : `${import.meta.env.BASE_URL}data/`;
+/** The real site's files are on Cloudflare, because they are too big for GitHub Pages. See worker/. */
+const dataUrl = (folder: string) =>
+  import.meta.env.PROD
+    ? `https://drawpopmap-${folder}.benjamintravis.com/`
+    : `${import.meta.env.BASE_URL}data/${folder}/`;
 
-export const DATA_URL = `${DATA_BASE_URL}${DATA_SET.folder}/`;
+export const DATA_URL = dataUrl(DATA_SET.folder);
 
 /**
  * Estimates for the rest of the world. `npm run dev` leaves them out, because they take a big
  * download to build. To include them, run pipeline/world.py, then start with VITE_WORLD=1.
  */
 export const WORLD_URL =
-  import.meta.env.PROD || import.meta.env["VITE_WORLD"] ? `${DATA_BASE_URL}world/` : undefined;
+  import.meta.env.PROD || import.meta.env["VITE_WORLD"] ? dataUrl("world") : undefined;
 
 /** Most tiles to load for one shape. Keeps the error under 0.03% in the Colorado trial. */
 export const MAX_TILES = 100;
