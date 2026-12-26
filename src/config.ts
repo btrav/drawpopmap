@@ -27,6 +27,12 @@ const DATA_BASE_URL = import.meta.env.PROD
 
 export const DATA_URL = `${DATA_BASE_URL}${DATA_SET.folder}/`;
 
+/**
+ * Estimates for the rest of the world. Off until the files are published. To try them, run
+ * pipeline/world.py, then start with VITE_WORLD=1.
+ */
+export const WORLD_URL = import.meta.env["VITE_WORLD"] ? `${import.meta.env.BASE_URL}data/world/` : undefined;
+
 /** Most tiles to load for one shape. Keeps the error under 0.03% in the Colorado trial. */
 export const MAX_TILES = 100;
 

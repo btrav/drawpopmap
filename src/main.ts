@@ -4,13 +4,15 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
 import { circleOutline, type Circle, type Point, type Unit } from "./circle";
-import { BASE_STYLE_URL, DATA_SET, DATA_URL, EARLY_TILES, KEPT_TILES, MAX_TILES } from "./config";
+import { BASE_STYLE_URL, DATA_SET, DATA_URL, EARLY_TILES, KEPT_TILES, MAX_TILES, WORLD_URL } from "./config";
 import { signedArea } from "./count/area";
 import { TileCache } from "./count/cache";
 import { countAnywhere, GRID_SIZE, peopledTiles, toGrid, type Grid } from "./count/count";
 import { openDataAt } from "./count/data";
+import { countWorld, openWorldAt, type World } from "./count/world";
 import { drawCircle, drawOnce, LINE } from "./draw";
 import { readLink, tidyCircle, tidyRing, writeLink, type Shape } from "./link";
+import { describe, hasEstimate } from "./result";
 
 // Without this, the production build leaves out the file that MapLibre loads tiles with.
 setWorkerUrl(workerUrl);
@@ -29,12 +31,21 @@ const sharing = find("#sharing");
 const shareButton = find<HTMLButtonElement>("#share");
 const shared = find("#shared");
 
-function show(title: string, text = ""): void {
+function show(title: string, ...lines: string[]): void {
   headline.textContent = title;
-  detail.textContent = text;
+  detail.replaceChildren(
+    ...lines.filter(Boolean).map((line) => {
+      const paragraph = document.createElement("p");
+      paragraph.textContent = line;
+      return paragraph;
+    }),
+  );
   result.hidden = false;
   sharing.hidden = true;
 }
+
+const WORLD_CREDIT =
+  '<a href="https://registry.opendata.aws/ghs-pop/">GHS-POP</a> European Commission, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>';
 
 const unit = () => unitSelect.value as Unit;
 
@@ -66,6 +77,23 @@ function loadData(): Promise<Data> {
       throw error;
     });
   return dataRequest;
+}
+
+let worldRequest: Promise<World> | undefined;
+
+/** The world grid, or nothing while it is switched off. */
+function loadWorld(): Promise<World> | undefined {
+  if (!WORLD_URL) return undefined;
+  worldRequest ??= openWorldAt(new URL(WORLD_URL, location.href))
+    .then((world) => {
+      const tiles = new TileCache(world.loadTile, KEPT_TILES);
+      return { ...world, loadTile: (x: number, y: number) => tiles.get(x, y) };
+    })
+    .catch((error: unknown) => {
+      worldRequest = undefined; // Let the next shape try again.
+      throw error;
+    });
+  return worldRequest;
 }
 
 /**
@@ -169,7 +197,7 @@ function start(): void {
     if ("circle" in shape) {
       const { radius, unit } = shape.circle;
       const units = unit === "miles" && radius === 1 ? "mile" : unit;
-      intro = `Within ${radius.toLocaleString("en-US")} ${units} of the center. `;
+      intro = `Within ${radius.toLocaleString("en-US")} ${units} of the center.`;
     }
     setShape({
       type: "Feature",
@@ -181,24 +209,25 @@ function start(): void {
     const mine = ++latest;
     show("Counting…");
     try {
-      const { version, grid, tiles } = await loadData();
+      const [{ version: usVersion, grid, tiles }, world] = await Promise.all([loadData(), loadWorld()]);
       const loadTile = (x: number, y: number) => tiles.get(x, y);
       const ring = outline.flatMap(([lng, lat]) => toGrid(lng, lat));
-      const { population, low, high } = await countAnywhere(ring, grid, loadTile, MAX_TILES);
+      const [us, elsewhere] = await Promise.all([
+        countAnywhere(ring, grid, loadTile, MAX_TILES),
+        world && countWorld(ring, world, MAX_TILES),
+      ]);
       if (mine !== latest) return;
       const outside = outline.some(([x, y]) => x < west || x > east || y < south || y > north);
-      const lowest = Math.floor(low + 1e-6);
-      const highest = Math.ceil(high - 1e-6);
+      // A US-only number doesn't change when the world's data does, so its link shouldn't either.
+      const version = world && hasEstimate(elsewhere?.population) ? `${usVersion}-${world.version}` : usVersion;
+      const { title, lines } = describe(us, elsewhere?.population, intro);
       show(
-        `${Math.round(population).toLocaleString("en-US")} people`,
-        `${intro}2020 Census. ` +
-          (highest > lowest
-            ? `Between ${lowest.toLocaleString("en-US")} and ${highest.toLocaleString("en-US")}, depending on where people live in the blocks your line cuts through.`
-            : "") +
-          (onlyCounts && outside ? ` Only ${onlyCounts} is counted so far.` : "") +
-          (linkVersion !== undefined && linkVersion !== version
-            ? " The population data has changed since this link was made, so the number may have too."
-            : ""),
+        title,
+        ...lines,
+        onlyCounts && outside ? `Only ${onlyCounts} is counted from the Census so far.` : "",
+        linkVersion !== undefined && linkVersion !== version
+          ? "The population data has changed since this link was made, so the number may have too."
+          : "",
       );
       setLink(writeLink(shape, version));
       shared.textContent = "";
@@ -271,7 +300,9 @@ function start(): void {
     reset();
     setDrawing(true);
     show(title, text);
-    void loadData().catch(() => {}); // Start early; a failure is reported when counting.
+    // Start early; a failure is reported when counting.
+    void loadData().catch(() => {});
+    void loadWorld()?.catch(() => {});
   };
 
   drawButton.addEventListener("click", () => {
@@ -375,6 +406,7 @@ function start(): void {
       type: "geojson",
       data: { type: "FeatureCollection", features: [] },
       tolerance: 0, // Don't simplify, or circles get corners.
+      ...(WORLD_URL && { attribution: WORLD_CREDIT }),
     });
     map.addLayer({
       id: "shape-fill",
