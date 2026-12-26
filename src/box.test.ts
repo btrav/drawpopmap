@@ -36,6 +36,19 @@ test("a box that is nearly square becomes one, and others only when asked", () =
   expect(asked.width).toBe(asked.height);
 });
 
+test("a box covers the same ground wherever it is", () => {
+  const areaAt = (lat: number) => {
+    const [[left, top], [right], , [, bottom]] = boxOutline({ center: [0, lat], width: 900, height: 600, unit: "km" })! as [Point, Point, Point, Point];
+    const e = 0.0818191908426;
+    const q = (d: number) => {
+      const s = Math.sin((d * Math.PI) / 180);
+      return s / (1 - e * e * s * s) + Math.atanh(e * s) / e;
+    };
+    return (right - left) * (q(top) - q(bottom));
+  };
+  for (const lat of [-60, 25, 48, 72]) expect(areaAt(lat) / areaAt(0)).toBeCloseTo(1, 3);
+});
+
 test("a box that doesn't fit on the map is refused", () => {
   const box: Box = { center: [0, 80], width: 10, height: 10, unit: "km" };
   expect(boxOutline(box)).toHaveLength(4);

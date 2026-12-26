@@ -66,11 +66,12 @@ export function createHandle(
         [left, right] = [Math.min(left, p.x), Math.max(right, p.x)];
         [top, bottom] = [Math.min(top, p.y), Math.max(bottom, p.y)];
       }
-      below = Math.max(right - left, bottom - top) < SMALL ? bottom - base.y + 28 : 0;
+      below = Math.max(right - left, bottom - top) < SMALL ? Math.max(bottom - base.y + 28, named ? 62 : 0) : 0;
     }
     button.style.transform = `translate(${x}px, ${y + below}px) translate(-50%, -50%)`;
   };
   let below = 0;
+  let named = false; // Whether its name shows on the map, which must stay readable.
   map.on("move", follow);
 
   const release = () => {
@@ -151,14 +152,21 @@ export function createHandle(
   });
 
   return {
-    show(area: { middle: Point; outline: Point[]; color: string; name: string }) {
-      ({ middle, outline } = area);
+    show(area: { middle: Point; outline: Point[]; color: string; name: string; named: boolean }) {
+      ({ middle, outline, named } = area);
       button.style.setProperty("--color", area.color);
       button.setAttribute("aria-label", `Move ${area.name}. Drag it, or use the arrow keys.`);
       button.hidden = false;
       follow();
     },
     hide: () => (button.hidden = true),
+    /** Draw attention to the handle, and let the arrow keys move it right away. */
+    point(focus: boolean) {
+      button.classList.remove("new");
+      void button.offsetWidth; // So that it starts again.
+      button.classList.add("new");
+      if (focus) button.focus();
+    },
     /** Forget a move that is going on. */
     release,
   };
