@@ -55,6 +55,7 @@ const nameInput = find<HTMLInputElement>("#name");
 const actions = find("#actions");
 const shareButton = find<HTMLButtonElement>("#share");
 const compareButton = find<HTMLButtonElement>("#compare");
+const copyButton = find<HTMLButtonElement>("#copy");
 const renameButton = find<HTMLButtonElement>("#rename");
 const removeButton = find<HTMLButtonElement>("#remove");
 const moreButton = find<HTMLButtonElement>("#more");
@@ -390,7 +391,7 @@ function start(): void {
     if (entries.length && isCounted) setLink(link);
 
     panel.classList.remove("drawing", "stroke");
-    if (chosen) handle.show({ ...chosen, color: COLORS[chosen.slot]!, name: several ? nameOf(chosen) : "this area" });
+    if (chosen) handle.show({ ...chosen, color: COLORS[chosen.slot]!, name: several ? nameOf(chosen) : "this area", named: several });
     else handle.hide();
     result.classList.toggle("several", several);
     exampleBox.hidden = entries.length > 0;
@@ -426,7 +427,7 @@ function start(): void {
       const { found } = chosen!;
       if (hasFailed) show({ title: "The count didn't finish", brief: failure, buttons: [retryButton] }, spoken);
       else if (!found) show({ title: "Counting…" }, spoken);
-      else show({ ...found, note: sentences(...notes), buttons: [shareButton, compareButton, moreButton] }, spoken);
+      else show({ ...found, note: sentences(...notes), buttons: [shareButton, compareButton, copyButton, moreButton] }, spoken);
       return;
     }
     listAreas();
@@ -450,6 +451,7 @@ function start(): void {
           ...(isCounted && !chosen ? [shareButton] : []),
           ...(entries.length < MAX_SHAPES && !chosen ? [compareButton] : []),
           ...(chosen ? [renameButton, removeButton] : []),
+          ...(chosen && entries.length < MAX_SHAPES ? [copyButton] : []),
           ...(chosen?.found ? [moreButton] : []),
         ],
       },
@@ -518,7 +520,7 @@ function start(): void {
     map.fitBounds(edges(copies.flat()), { padding, maxZoom: 17, animate });
   };
 
-  /** Show a new area with the others, unless they are so far apart that it would be a dot. */
+  /** Show a new or changed area with the others, unless they are so far apart that it would be a dot. */
   const showWithOthers = (entry: Entry) => {
     const span = (points: Point[]) => {
       const [left, top, right, bottom] = edges(points);
@@ -577,21 +579,22 @@ function start(): void {
     if (several) status.textContent += ` ${sentences(headline.textContent!, note.textContent!)}`;
   };
 
-  /** Take a finished shape: a new area, or `old` in a new size or place. */
+  /**
+   * Take a finished shape: a new area, or `old` in a new size or place. If it was `moved` there,
+   * it stays chosen, so that it can be moved again.
+   */
   const accept = (shape: Shape, outline: Point[], old?: Entry, moved?: Pick<Entry, "origin" | "middle">) => {
     const slot = old?.slot ?? (adding ? freeSlot() : 0);
     const entry: Entry = { shape, outline, slot, name: old?.name, middle: moved?.middle ?? handleSpot(shape, outline), origin: moved?.origin };
     entries = old ? entries.map((other) => (other === old ? entry : other)) : adding ? [...entries, entry] : [entry];
-    chosen = old && entry;
+    chosen = old || moved ? entry : undefined;
     if (entries.length === 1) chosen = entry;
     drawing = drawnCenter = linkVersion = undefined;
     adding = false;
     setLink(""); // The address may still hold what was there before.
     drawAreas();
     void count(entry).then(() => {
-      if (drawing || !entries.includes(entry)) return;
-      if (old) bringIntoView([outline], true);
-      else showWithOthers(entry);
+      if (!drawing && entries.includes(entry)) showWithOthers(entry);
     });
   };
 
@@ -636,16 +639,70 @@ function start(): void {
     update();
     onceShapeShows(moving!.remove); // Any sooner, and it would flicker.
   };
-  let target: { shape: Shape; outline: Point[]; middle: Point } | undefined;
+  interface Target {
+    shape: Shape;
+    outline: Point[];
+    middle: Point;
+  }
+  let target: Target | undefined;
+
+  /** An area somewhere else, or nothing if it doesn't fit there: too near a pole, or too wide. */
+  const moveArea = (entry: Entry, to: Point): Target | undefined => {
+    entry.origin ??= {
+      outline: toOutline(addPoints(entry.outline.flatMap(([lng, lat]) => toGrid(lng, lat)))),
+      middle: entry.middle,
+    };
+    const { shape, origin } = entry;
+    const sized = !("ring" in shape) && withCenter(shape, to);
+    const outline = sized ? outlineOf(sized) : moveOutline(origin.outline, origin.middle, to);
+    const ring = outline?.flatMap(([lng, lat]) => toGrid(lng, lat));
+    return outline && ring && !isWiderThanWorld(ring) ? { shape: sized || { ring }, outline, middle: to } : undefined;
+  };
+
+  /** Count `entry` where it was moved to. It takes the place of `old`, or joins the others. */
+  const settle = (entry: Entry, to: Target, old?: Entry) => {
+    if (!("ring" in to.shape)) {
+      const shape = tidySized(to.shape);
+      return accept(shape, outlineOf(shape)!, old, { middle: centerOf(shape) });
+    }
+    const [left, top, right, bottom] = edges(toOutline(to.shape.ring));
+    const [[x0, y0], [x1, y1]] = [toGrid(left, top), toGrid(right, bottom)];
+    const ring = tidyRing(to.shape.ring, Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / 2000);
+    accept({ ring }, toOutline(ring), old, { origin: entry.origin, middle: to.middle });
+  };
+
+  /** Find room next to an area for a copy of it. */
+  const besideArea = (entry: Entry): Target => {
+    const boxOf = (points: Point[]) =>
+      edges(points.map((point): Point => {
+        const { x, y } = map.project(point);
+        return [x, y];
+      }));
+    const [left, top, right, bottom] = boxOf(entry.outline);
+    const taken = entries.map(({ outline }) => boxOf(outline));
+    const { x, y } = map.project(entry.middle);
+    const [across, down] = [Math.max((right - left) * 1.08, right - left + 12), Math.max((bottom - top) * 1.08, bottom - top + 12)];
+    const [sideways, upright] = [[[across, 0], [-across, 0]], [[0, down], [0, -down]]] as [number, number][][];
+    // Along its shorter side, so that both fit on the screen.
+    const ways = across <= down * 1.3 ? [...sideways!, ...upright!] : [...upright!, ...sideways!];
+    let first: Target | undefined;
+    for (const far of [1, 1.2, 1.5, 2.1, 3.2]) {
+      for (const [dx, dy] of ways) {
+        const to = moveArea(entry, map.unproject([x + dx * far, y + dy * far]).toArray() as Point);
+        if (!to) continue;
+        first ??= to;
+        const [l, t, r, b] = boxOf(to.outline);
+        if (taken.every((box) => l >= box[2] || r <= box[0] || t >= box[3] || b <= box[1])) return to;
+      }
+    }
+    return first ?? moveArea(entry, entry.middle)!;
+  };
+
   const handle = createHandle(map, {
     start(byKeyboard) {
       const entry = chosen!;
       held = entry;
       drawing = "move";
-      entry.origin ??= {
-        outline: toOutline(addPoints(entry.outline.flatMap(([lng, lat]) => toGrid(lng, lat)))),
-        middle: entry.middle,
-      };
       target = undefined;
       moving = drawMoving(map, COLORS[entry.slot]!);
       moving.show(entry.outline);
@@ -654,29 +711,15 @@ function start(): void {
       if (!byKeyboard) panel.classList.add("moving"); // It would be in the way.
     },
     move(to) {
-      const { shape, origin } = held!;
-      const sized = !("ring" in shape) && withCenter(shape, to);
-      const outline = sized ? outlineOf(sized) : moveOutline(origin!.outline, origin!.middle, to);
-      const ring = outline?.flatMap(([lng, lat]) => toGrid(lng, lat));
-      // Too near a pole, or too wide there: leave it where it last fit.
-      if (outline && ring && !isWiderThanWorld(ring)) {
-        target = { shape: sized || { ring }, outline, middle: to };
-        moving!.show(outline);
-      }
+      const moved = moveArea(held!, to);
+      // If it doesn't fit, leave it where it last did.
+      if (moved) moving!.show((target = moved).outline);
       return target?.middle ?? held!.middle;
     },
     drop() {
       const entry = held!;
       const to = target;
-      if (!to) return stopMoving(drawAreas);
-      if (!("ring" in to.shape)) {
-        const shape = tidySized(to.shape);
-        return stopMoving(() => accept(shape, outlineOf(shape)!, entry));
-      }
-      const [left, top, right, bottom] = edges(toOutline(to.shape.ring));
-      const [[x0, y0], [x1, y1]] = [toGrid(left, top), toGrid(right, bottom)];
-      const ring = tidyRing(to.shape.ring, Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / 2000);
-      stopMoving(() => accept({ ring }, toOutline(ring), entry, { origin: entry.origin, middle: to.middle }));
+      stopMoving(() => (to ? settle(entry, to, entry) : drawAreas()));
     },
     cancel: () => cancelDrawing(),
   });
@@ -820,6 +863,14 @@ function start(): void {
     drawAreas();
     // Start with the tool used last. The other one is a tap away.
     startTool(toolOf(entries.at(-1)!.shape), event.detail === 0);
+  });
+
+  copyButton.addEventListener("click", (event) => {
+    const from = chosen!;
+    adding = true;
+    settle(from, besideArea(from));
+    showWithOthers(chosen!);
+    handle.point(event.detail === 0);
   });
 
   // The browser won't submit the form while there is a complaint about its radius.
