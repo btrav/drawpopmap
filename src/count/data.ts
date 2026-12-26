@@ -1,5 +1,6 @@
 import { PMTiles, zxyToTileId, type Source } from "pmtiles";
 import type { Grid, LoadTile } from "./count";
+import { download } from "./download";
 import { ParallelSource } from "./source";
 import { readTotals } from "./totals";
 
@@ -67,9 +68,7 @@ export function webFiles(folder: URL): { readFile: ReadFile; openTiles: OpenTile
     // The manifest keeps its name when the data changes, so always ask for the latest one.
     // An old one could list files that are gone.
     const cache = name === "manifest.json" ? "no-cache" : "default";
-    const response = await fetch(new URL(name, folder), { cache });
-    if (!response.ok) throw new Error(`${name} failed to load (${response.status})`);
-    return new Uint8Array(await response.arrayBuffer());
+    return download(new URL(name, folder).href, { cache });
   };
   return { readFile, openTiles: (name) => new ParallelSource(new URL(name, folder).href) };
 }

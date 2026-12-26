@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { Point } from "./circle";
+import { circleOutline, type Point } from "./circle";
 import { compare } from "./compare";
 import { COUNTRIES, US_PLACES } from "./places";
 
@@ -49,5 +49,19 @@ test("places are sorted, named once and complete", () => {
     const people = rows.map((row) => Number(row[1]));
     expect(people).toEqual([...people].sort((a, b) => a - b));
     expect(rows.every((row) => row.length === 4 && row.slice(1).every((n) => Number.isFinite(Number(n))))).toBe(true);
+  }
+});
+
+test("a shape around a city's streets isn't compared with that city", () => {
+  // Downtown, from the map, not from the list being tested.
+  for (const [name, people, center] of [
+    ["San Francisco", 873_965, [-122.42, 37.77]],
+    ["New Orleans", 383_997, [-90.07, 29.96]],
+    ["Anchorage", 291_247, [-149.89, 61.21]],
+    ["Corpus Christi", 317_863, [-97.4, 27.78]],
+    ["Honolulu", 350_964, [-157.86, 21.31]],
+    ["Seattle", 737_015, [-122.33, 47.61]],
+  ] as [string, number, Point][]) {
+    expect(compare(people, false, circleOutline({ center, radius: 10, unit: "miles" })!)).not.toContain(name);
   }
 });

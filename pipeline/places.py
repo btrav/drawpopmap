@@ -8,6 +8,7 @@ populations are the sums of the same world grid that the site uses, so like is c
 
 import re
 import zipfile
+from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
@@ -59,28 +60,36 @@ def listed(text):
 def read_us():
     """[name, people, longitude, latitude] for the cities and states."""
     cities, states = {}, []
+    # Where people live, block by block. The middle of a city's legal area can be out at sea,
+    # as San Francisco's is, and then a shape around the city wouldn't seem to hold it.
+    middles = defaultdict(lambda: np.zeros(3))
     for path in sorted((DATA / "raw" / "official").glob("*2020.pl.zip")):
         with zipfile.ZipFile(path) as z:
             geo = next(n for n in z.namelist() if "geo2020" in n)
             for line in z.read(geo).decode("latin-1").splitlines():
                 f = line.split("|")
+                if f[2] == "750" and f[90] != "0":
+                    people = int(f[90])
+                    part = people * np.array([1, float(f[93]), float(f[92])])
+                    middles[f[12]] += part
+                    middles[f[12] + f[29]] += part
                 if f[3] != "00" or f[2] not in ("040", "160") or f[8].split("US")[1][:2] not in STATES:
                     continue
-                name, people, lat, lng = f[86], int(f[90]), float(f[92]), float(f[93])
+                name, people, code = f[86], int(f[90]), f[8].split("US")[1]
                 if f[2] == "040":
-                    states.append([name, people, lng, lat])
+                    states.append([name, people, code])
                     state = name
                 else:
-                    cities[name, f[1]] = (state, people, lng, lat)
+                    cities[name, f[1]] = (state, people, code)
     wanted = {*listed(CAPITALS), *listed(FAMOUS)}
     found = {}
-    for (name, code), (state, people, lng, lat) in cities.items():
+    for (name, code), (state, people, place) in cities.items():
         # Official names such as "Louisville/Jefferson County metro government (balance)".
         short = re.split(r"/| city|-Davidson|-Fayette| \(", name.removeprefix("Urban "))[0]
         listed_as = f"{short} {code}"
         if people >= BIG_CITY or listed_as in wanted:
             assert (short, state) not in found, short
-            found[short, state] = (people, lng, lat)
+            found[short, state] = (people, place)
             wanted.discard(listed_as)
     assert not wanted, f"not found: {wanted}"
     out = []
@@ -91,6 +100,10 @@ def read_us():
     for name, *place in states:
         if name != "District of Columbia":
             out.append([f"{name} State" if name in ("New York", "Washington") else name, *place])
+    for place in out:
+        people, lng, lat = middles[place.pop()]
+        assert people == place[1], f"{place[0]}'s blocks don't add up"
+        place += [lng / people, lat / people]
     return out
 
 
@@ -135,7 +148,7 @@ def read_countries():
 
 def main():
     us, countries = read_us(), read_countries()
-    line = lambda p: f"{p[0]}|{round(p[1])}|{p[2]:.1f}|{p[3]:.1f}"
+    line = lambda p: f"{p[0]}|{round(p[1])}|{p[2]:.2f}|{p[3]:.2f}"
     block = lambda name, places: (
         f"export const {name} = `\n" + "\n".join(map(line, sorted(places, key=lambda p: p[1]))) + "\n`;\n"
     )

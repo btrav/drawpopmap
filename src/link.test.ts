@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
-import type { Circle } from "./circle";
+import { MIN_RADIUS, type Circle } from "./circle";
 import { signedArea } from "./count/area";
-import { GRID_SIZE } from "./count/count";
+import { GRID_SIZE, isWiderThanWorld } from "./count/count";
 import { readLink, tidyCircle, tidyRing, writeLink } from "./link";
 import { largestLoop } from "./loop";
 
@@ -60,6 +60,7 @@ test("damaged links are refused", () => {
     circle("-105,40"),
     circle("-105,40,10"),
     circle("-105,40,0miles"),
+    circle("-105,40,0.009miles"),
     circle("-105,95,10miles"),
     circle("-905,40,10miles"),
     circle("NaN,40,10miles"),
@@ -72,4 +73,23 @@ test("damaged links are refused", () => {
 test("a link cut short never crashes", () => {
   const good = writeLink({ ring: tidyRing(drawn(3000, 300), 20) }, "abc");
   for (let i = 0; i < good.length; i++) expect(() => readLink(good.slice(0, i))).not.toThrow();
+});
+
+test("every circle that can be dragged or typed opens from its link", () => {
+  for (const unit of ["miles", "km"] as const) {
+    for (const radius of [MIN_RADIUS, 0.03, 0.1, 0.42, 7.3, 128, 3300]) {
+      const circle = tidyCircle({ center: [179.99999, 35.6812345], radius, unit });
+      expect(readLink(writeLink({ circle }, "abc"))?.shape, `${radius} ${unit}`).toEqual({ circle });
+    }
+  }
+});
+
+test("shapes up to the width of the world open from their links, wherever they were drawn", () => {
+  for (const x of [-3 * GRID_SIZE, 10, GRID_SIZE - 10, 2.5 * GRID_SIZE]) {
+    const [w, h] = [GRID_SIZE - 1000, 6e6];
+    const ring = tidyRing([x, 5e6, x + w, 5e6, x + w, 5e6 + h, x, 5e6 + h], 40_000);
+    expect(isWiderThanWorld(ring)).toBe(false);
+    expect(readLink(writeLink({ ring }, "abc"))?.shape).toEqual({ ring });
+  }
+  expect(isWiderThanWorld([0, 0, GRID_SIZE * 1.6, 0, GRID_SIZE, 5e6])).toBe(true);
 });

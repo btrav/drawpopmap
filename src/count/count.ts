@@ -270,6 +270,17 @@ export function lineTouchesBox(edges: number[], left: number, top: number, right
   return false;
 }
 
+/** Whether a ring goes round the whole world, so that some places would count twice. */
+export function isWiderThanWorld(ring: Ring): boolean {
+  let west = Infinity;
+  let east = -Infinity;
+  for (let i = 0; i < ring.length; i += 2) {
+    west = Math.min(west, ring[i]!);
+    east = Math.max(east, ring[i]!);
+  }
+  return east - west > GRID_SIZE;
+}
+
 /**
  * A ring may run past the edge of the world, as one across the 180 degree line in Alaska does.
  * Returns a copy for each world it touches, moved to fit.

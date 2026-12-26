@@ -1,4 +1,4 @@
-import { circleOutline, type Circle } from "./circle";
+import { circleOutline, MIN_RADIUS, type Circle } from "./circle";
 import { signedArea } from "./count/area";
 import { GRID_SIZE } from "./count/count";
 import { largestLoop } from "./loop";
@@ -146,6 +146,6 @@ export function readLink(hash: string): { shape: Shape; version: string } | unde
   if (!found) return undefined;
   const [lng, lat, radius] = found.slice(1, 4).map(Number) as [number, number, number];
   const circle: Circle = { center: [lng, lat], radius, unit: found[4] as Circle["unit"] };
-  if (Math.abs(lng) > 180 || Math.abs(lat) > 85 || radius < 0.1 || !circleOutline(circle)) return undefined;
+  if (Math.abs(lng) > 180 || Math.abs(lat) > 85 || radius < MIN_RADIUS || !circleOutline(circle)) return undefined;
   return { shape: { circle }, version };
 }

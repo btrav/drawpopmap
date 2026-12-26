@@ -12,19 +12,24 @@
     <main id="map" aria-label="World map"></main>
     <section id="panel">
       <div id="result" hidden>
-        <div role="status">
-          <p id="headline"></p>
-          <div id="detail"></div>
-        </div>
+        <p id="headline"></p>
+        <p id="comparison"></p>
+        <p id="brief"></p>
+        <p id="note"></p>
+        <button id="retry" type="button" hidden>Try again</button>
         <div id="sharing" hidden>
           <button id="share" type="button">Share</button>
+          <button id="more" type="button" aria-expanded="false" aria-controls="detail">Details</button>
+          <span id="shared"></span>
+        </div>
+        <div id="detail" hidden>
+          <div id="lines"></div>
           <a href="./how-we-count.html">How we count</a>
-          <span id="shared" role="status"></span>
         </div>
       </div>
       <form id="radius-form" hidden>
         <label for="radius">Radius</label>
-        <input id="radius" type="number" inputmode="decimal" min="0.1" step="any" value="10" required />
+        <input id="radius" type="number" inputmode="decimal" min="0.01" step="any" value="10" required />
         <select id="unit" aria-label="Unit">
           <option value="miles">miles</option>
           <option value="km">km</option>
@@ -37,6 +42,8 @@
         <button id="clear" type="button" hidden>Clear</button>
       </div>
     </section>
+    <!-- Always here, so that screen readers notice when its text changes. -->
+    <p id="status" class="unseen" role="status"></p>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

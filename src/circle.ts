@@ -7,6 +7,9 @@ export interface Circle {
   unit: Unit;
 }
 
+/** The smallest radius there is, in either unit. Links are exact to about a meter. */
+export const MIN_RADIUS = 0.01;
+
 export const METERS: Record<Unit, number> = { miles: 1609.344, km: 1000 };
 
 const CORNERS = 360;

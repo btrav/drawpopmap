@@ -29,13 +29,20 @@
         </li>
         <li>
           <strong>The “between” range</strong> covers those cut blocks. The low number leaves all their people out, and
-          the high number puts them all in.
+          the high number puts them all in. Those are the extremes: the truth is usually much closer to the main number.
         </li>
       </ul>
       <h3>What can make a US number wrong</h3>
       <ul>
         <li>
           <strong>It’s from April 1, 2020.</strong> New neighborhoods and later moves aren’t in it.
+        </li>
+        <li>
+          <strong>The census missed some people and counted others twice.</strong> The Census Bureau estimates it
+          <a
+            href="https://www.census.gov/content/dam/Census/newsroom/press-kits/2022/20220519-webinar-presentation-pes-by-state.pdf"
+            >missed about 3.5% of people in Florida and counted 6.8% too many in Hawaii</a
+          >. It found clear errors in 14 states. The range doesn’t include this.
         </li>
         <li>
           <strong>People aren’t spread evenly.</strong> We assume they are within a cut block, so one with homes on only
@@ -53,12 +60,16 @@
       <h2>Everywhere else</h2>
       <p>
         We use GHS-POP, a grid from the European Commission. It takes census totals for areas such as districts and
-        spreads the people over the buildings that satellites see, in squares 100 meters wide. The numbers are for 2020.
-        Puerto Rico and the other US territories are counted this way too.
+        spreads the people over the buildings that satellites see, in squares 100 meters wide. The numbers are for 2020,
+        but they are projected from
+        <a href="https://developers.google.com/earth-engine/datasets/catalog/JRC_GHSL_P2023A_GHS_POP"
+          >earlier census data and UN country estimates</a
+        >, so a newer census may disagree. Puerto Rico and the other US territories are counted this way too.
       </p>
       <p>
         Squares your line cuts through count by the share inside. We round estimates to two digits, and show no number
-        under 100 people.
+        under 100 people. Small settlements can be missing altogether, so “Nobody recorded here” doesn’t prove that
+        nobody lives there.
       </p>
       <h3>How far off estimates can be</h3>
       <p>
@@ -74,7 +85,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr><td>1,000,000+</td><td>5%</td><td>15%</td></tr>
+          <tr><td>1,000,000+</td><td>10%</td><td>25%</td></tr>
           <tr><td>100,000+</td><td>15%</td><td>35%</td></tr>
           <tr><td>10,000+</td><td>20%</td><td>55%</td></tr>
           <tr><td>1,000+</td><td>30%</td><td>70%</td></tr>
@@ -83,7 +94,8 @@
       </table>
       <p>
         We call estimates under 10,000 people weak. The real error depends on the country. It can be smaller where census
-        data is detailed, and larger where it is old or coarse, or where homes are hard to tell from other buildings.
+        data is detailed, and larger where it is old or coarse, or where homes are hard to tell from other buildings. Our
+        test also started from correct state totals. Elsewhere the totals themselves can be wrong, which adds to the error.
       </p>
 
       <h2>Shapes across a US border</h2>
