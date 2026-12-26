@@ -3,6 +3,7 @@ import { Map, NavigationControl, setWorkerUrl, type GeoJSONSource } from "maplib
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
+import { COLORS, overlapNote, sideBySide } from "./areas";
 import { circleOutline, type Circle, type Point, type Unit } from "./circle";
 import { BASE_STYLE_URL, DATA_SET, DATA_URL, EARLY_TILES, KEPT_TILES, MAX_TILES, WORLD_URL } from "./config";
 import { compare } from "./compare";
@@ -12,8 +13,8 @@ import { countAnywhere, GRID_SIZE, isWiderThanWorld, peopledTiles, ringPerWorld,
 import { openDataAt } from "./count/data";
 import { Refused } from "./count/download";
 import { countWorld, openWorldAt, type World } from "./count/world";
-import { drawCircle, drawLine, LINE } from "./draw";
-import { readLink, tidyCircle, tidyRing, writeLink, type Shape } from "./link";
+import { drawCircle, drawLine, LINE_WIDTH } from "./draw";
+import { MAX_SHAPES, readLink, tidyCircle, tidyName, tidyRing, writeLink, type Shape } from "./link";
 import { nearUS, regionOf } from "./region";
 import { describe, hasEstimate, type Result } from "./result";
 
@@ -23,6 +24,7 @@ setWorkerUrl(workerUrl);
 const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const drawButton = find<HTMLButtonElement>("#draw");
 const circleButton = find<HTMLButtonElement>("#circle");
+const switchButton = find<HTMLButtonElement>("#switch");
 const clearButton = find<HTMLButtonElement>("#clear");
 const radiusForm = find<HTMLFormElement>("#radius-form");
 const radiusInput = find<HTMLInputElement>("#radius");
@@ -34,8 +36,14 @@ const comparison = find("#comparison");
 const brief = find("#brief");
 const note = find("#note");
 const retryButton = find<HTMLButtonElement>("#retry");
-const sharing = find("#sharing");
+const areaList = find("#areas");
+const nameForm = find<HTMLFormElement>("#name-form");
+const nameInput = find<HTMLInputElement>("#name");
+const actions = find("#actions");
 const shareButton = find<HTMLButtonElement>("#share");
+const compareButton = find<HTMLButtonElement>("#compare");
+const renameButton = find<HTMLButtonElement>("#rename");
+const removeButton = find<HTMLButtonElement>("#remove");
 const moreButton = find<HTMLButtonElement>("#more");
 const shared = find("#shared");
 const detail = find("#detail");
@@ -50,11 +58,11 @@ interface Message {
   note?: string;
   /** What "Details" opens. */
   lines?: string[];
-  action?: "share" | "retry";
+  buttons?: HTMLElement[];
 }
 
-/** Fill the box above the buttons. `quietly` leaves screen readers alone. */
-function show(message: Message, quietly = false): void {
+/** Fill the box above the buttons. Screen readers say all of it, or `spoken` if that is given. */
+function show(message: Message, spoken?: string): void {
   headline.textContent = message.title;
   comparison.textContent = message.comparison ?? "";
   brief.textContent = message.brief ?? "";
@@ -68,15 +76,17 @@ function show(message: Message, quietly = false): void {
   );
   result.hidden = false;
   result.scrollTop = 0;
-  sharing.hidden = message.action !== "share";
-  retryButton.hidden = message.action !== "retry";
+  for (const button of actions.querySelectorAll("button")) button.hidden = !message.buttons?.includes(button);
+  actions.hidden = !message.buttons?.length;
   shared.textContent = "";
   showDetails(false);
-  if (!quietly) {
-    const parts = [message.title, message.comparison, message.brief, message.note].filter(Boolean);
-    status.textContent = parts.map((part) => part!.replace(/\.?$/, ".")).join(" ");
-  }
+  const { title, comparison: compared, brief: source, note: extra } = message;
+  if (spoken !== "") status.textContent = spoken ?? sentences(title, compared, source, extra);
 }
+
+/** Join parts into one text, with a full stop after each. */
+const sentences = (...parts: (string | undefined)[]) =>
+  parts.filter(Boolean).map((part) => part!.replace(/\.?$/, ".")).join(" ");
 
 function showDetails(open: boolean): void {
   detail.hidden = !open;
@@ -195,6 +205,20 @@ function edges(outline: Point[]): [number, number, number, number] {
   return [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)];
 }
 
+/** The balance point of an outline, for its name. */
+function middle(outline: Point[]): Point {
+  const [x0, y0] = outline[0]!; // Measure from here, because small areas far from zero lose digits.
+  let [area, x, y] = [0, 0, 0];
+  outline.forEach(([ax, ay], i) => {
+    const [bx, by] = outline[(i + 1) % outline.length]!;
+    const part = (ax - x0) * (by - y0) - (bx - x0) * (ay - y0);
+    area += part;
+    x += (ax + bx - 2 * x0) * part;
+    y += (ay + by - 2 * y0) * part;
+  });
+  return area ? [x0 + x / area / 3, y0 + y / area / 3] : [x0, y0];
+}
+
 /** Room to leave around a shape before the result box is there to measure. */
 function firstPadding() {
   return innerWidth < 800 ? { top: 40, left: 40, right: 40, bottom: innerHeight * 0.5 } : 80;
@@ -211,7 +235,7 @@ function start(): void {
     container: "map",
     style: BASE_STYLE_URL,
     ...(linked
-      ? { bounds: edges(outlineOf(linked.shape)!), fitBoundsOptions: { padding: firstPadding(), maxZoom: 17 } }
+      ? { bounds: edges(linked.shapes.flatMap((shape) => outlineOf(shape)!)), fitBoundsOptions: { padding: firstPadding(), maxZoom: 17 } }
       : region?.center
         ? { center: region.center, zoom: 4 }
         : { bounds, fitBoundsOptions: { padding: 24 } }),
@@ -224,11 +248,7 @@ function start(): void {
     if (!styleLoaded) show({ title: "The map couldn't load", brief: "Check your connection and reload the page." });
   });
 
-  const setShape = (feature?: Feature) =>
-    map
-      .getSource<GeoJSONSource>("shape")!
-      .setData({ type: "FeatureCollection", features: feature ? [feature] : [] });
-  /** Call `then` as soon as the screen shows what was last passed to setShape. */
+  /** Call `then` as soon as the screen shows what `drawAreas` last put on the map. */
   const onceShapeShows = (then: () => void) => {
     const check = () => {
       if (!map.isSourceLoaded("shape")) return;
@@ -238,95 +258,236 @@ function start(): void {
     map.on("render", check);
   };
 
-  /** The shape on the map. It stays while the next one is drawn, in case the person cancels. */
+  /** A shape on the map. The old ones stay while a new one is drawn, in case the person cancels. */
   interface Entry {
     shape: Shape;
     outline: Point[];
+    /** Which of the colors it has, and its number until it is given a name. */
+    slot: number;
+    name?: string | undefined;
     /** What was found, once it has been counted. */
-    message?: Message;
-    link?: string;
+    found?: Result & {
+      comparison: string | undefined;
+      people: number;
+      isEstimate: boolean;
+      versions: readonly [us?: string, world?: string];
+    };
+    failed?: boolean;
   }
-  let entry: Entry | undefined;
-  let latest = 0; // Goes up with every new shape, so an old count can't replace a newer one.
+  let entries: Entry[] = [];
+  let chosen: Entry | undefined; // The area picked from the list when there are several.
+  let linkVersion: string | undefined; // The data that the open link was made with.
+  let adding = false; // Whether the shape being drawn joins the others or takes their place.
+  let drawing: "line" | "circle" | undefined;
   let stopDrawing: (() => void) | undefined;
-  /** Where a typed radius goes: the middle of the last circle, or of the one being drawn. */
+  /** Where the circle being drawn has its middle. */
   let circleCenter: (() => Point) | undefined;
 
-  /** Swap the drawing buttons for Cancel, or back. */
-  const setDrawing = (drawing: boolean) => {
-    drawButton.hidden = circleButton.hidden = drawing;
-    clearButton.hidden = false;
-    clearButton.textContent = drawing ? "Cancel" : "Clear";
-    panel.classList.toggle("drawing", drawing);
-    panel.classList.remove("stroke");
+  const nameOf = ({ name, slot }: Entry) => name ?? `Area ${slot + 1}`;
+  /** The first color that no area has. */
+  const freeSlot = () => COLORS.findIndex((_, slot) => !entries.some((entry) => entry.slot === slot));
+
+  /** Put the areas on the map, with their names if there are several. */
+  const drawAreas = () => {
+    const features = entries.flatMap((entry): Feature[] => {
+      const properties = { color: COLORS[entry.slot]!, name: nameOf(entry) };
+      const { outline } = entry;
+      const area: Feature = {
+        type: "Feature",
+        properties,
+        geometry: { type: "Polygon", coordinates: [[...outline, outline[0]!]] },
+      };
+      const label: Feature = {
+        type: "Feature",
+        properties,
+        geometry: { type: "Point", coordinates: middle(outline) },
+      };
+      return entries.length > 1 ? [area, label] : [area];
+    });
+    map.getSource<GeoJSONSource>("shape")!.setData({ type: "FeatureCollection", features });
+  };
+
+  /** List the areas with their numbers. */
+  const listAreas = () => {
+    const most = Math.max(1, ...entries.map(({ found }) => found?.people ?? 0));
+    const part = (className: string, text = "") => {
+      const span = document.createElement("span");
+      span.className = className;
+      span.textContent = text;
+      return span;
+    };
+    // The buttons are made afresh, which would lose a keyboard user's place.
+    const focused = [...areaList.children].findIndex((item) => item.contains(document.activeElement));
+    areaList.replaceChildren(
+      ...entries.map((entry) => {
+        const { found, failed, slot } = entry;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.style.setProperty("--color", COLORS[slot]!);
+        button.style.setProperty("--share", `${((found?.people ?? 0) / most) * 100}%`);
+        button.setAttribute("aria-pressed", String(entry === chosen));
+        const number = found?.title.replace(/ (people|person|here)$/, "");
+        button.append(
+          part("swatch"),
+          part("name", nameOf(entry)),
+          part("number", number ?? (failed ? "Didn't finish" : "Counting…")),
+          part("bar"),
+        );
+        button.addEventListener("click", () => {
+          chosen = entry === chosen ? undefined : entry;
+          nameForm.hidden = true;
+          render("");
+          if (chosen) bringIntoView([entry.outline], true);
+        });
+        const item = document.createElement("li");
+        item.append(button);
+        return item;
+      }),
+    );
+    if (focused >= 0) areaList.children[focused]?.querySelector("button")!.focus();
+  };
+
+  /** Show what is known about the areas, unless one is being drawn. */
+  const render = (spoken?: string) => {
+    if (drawing) return;
+    const several = entries.length > 1;
+    if (!several) [chosen] = entries;
+    const isCounted = entries.every(({ found }) => found);
+    const version = [0, 1].map((i) => entries.map(({ found }) => found?.versions[i]).find(Boolean));
+    const versionText = version.filter(Boolean).join("-");
+    const link = writeLink(entries.map(({ shape }) => shape), versionText, several ? entries.map(({ name }) => name) : []);
+    if (entries.length && isCounted) setLink(link);
+
+    panel.classList.remove("drawing", "stroke");
+    result.classList.toggle("several", several);
+    result.hidden = !entries.length;
+    drawButton.hidden = circleButton.hidden = several;
+    switchButton.hidden = true;
+    clearButton.hidden = !entries.length;
+    clearButton.textContent = several ? "Clear all" : "Clear";
+    compareButton.textContent = several ? "Add another" : "Compare";
+    areaList.hidden = !several;
+    if (!several) nameForm.hidden = true;
+    radiusForm.hidden = !(chosen && "circle" in chosen.shape);
+    if (chosen && "circle" in chosen.shape) {
+      const { radius, unit } = chosen.shape.circle;
+      radiusInput.value = String(radius);
+      radiusInput.setCustomValidity("");
+      unitSelect.value = unit;
+    }
+    if (!entries.length) return;
+
+    const outside = entries.some(({ outline }) =>
+      outline.some(([x, y]) => x < west || x > east || y < south || y > north),
+    );
+    const notes = [
+      isCounted && linkVersion !== undefined && linkVersion !== versionText
+        ? "The population data has changed since this link was made, so the numbers may have too."
+        : "",
+      isCounted && onlyCounts && outside ? `Only ${onlyCounts} is counted from the Census so far.` : "",
+    ];
+    const hasFailed = entries.some(({ failed }) => failed);
+    const failure =
+      "Check your connection and try again. If it keeps happening, this free site may have reached its daily limit, which resets at midnight UTC.";
+    if (!several) {
+      const { found } = chosen!;
+      if (hasFailed) show({ title: "The count didn't finish", brief: failure, buttons: [retryButton] }, spoken);
+      else if (!found) show({ title: "Counting…" }, spoken);
+      else show({ ...found, note: sentences(...notes), buttons: [shareButton, compareButton, moreButton] }, spoken);
+      return;
+    }
+    listAreas();
+    const areas = entries.map((entry) => ({
+      name: nameOf(entry),
+      people: entry.found?.people ?? 0,
+      isEstimate: !!entry.found?.isEstimate,
+      ring: entry.outline.flatMap(([lng, lat]) => toGrid(lng, lat)),
+    }));
+    show(
+      {
+        title: (isCounted && sideBySide(areas)) || "",
+        comparison: chosen?.found?.comparison,
+        brief: chosen?.found?.brief ?? "",
+        lines: chosen?.found?.lines ?? [],
+        note: sentences(overlapNote(areas), ...notes, hasFailed ? failure : ""),
+        buttons: [
+          ...(hasFailed ? [retryButton] : []),
+          ...(isCounted && !chosen ? [shareButton] : []),
+          ...(entries.length < MAX_SHAPES && !chosen ? [compareButton] : []),
+          ...(chosen ? [renameButton, removeButton] : []),
+          ...(chosen?.found ? [moreButton] : []),
+        ],
+      },
+      spoken,
+    );
   };
 
   const endDrawing = () => {
     stopDrawing?.();
-    stopDrawing = undefined;
-    setDrawing(false);
+    stopDrawing = drawing = circleCenter = undefined;
+    adding = false;
   };
 
   const reset = () => {
-    latest++;
     const hadFocus = panel.contains(document.activeElement);
     endDrawing();
-    entry = circleCenter = undefined;
-    setShape();
+    entries = [];
+    linkVersion = undefined;
+    drawAreas();
     setLink("");
     status.textContent = "";
-    result.hidden = radiusForm.hidden = clearButton.hidden = true;
+    render("");
     if (hadFocus) drawButton.focus(); // Hiding what has focus would lose a keyboard user's place.
   };
 
-  /** Put a shape on the map, with its radius in the box if it is a circle. */
-  const place = ({ shape, outline }: Entry) => {
-    setShape({
-      type: "Feature",
-      properties: {},
-      geometry: { type: "Polygon", coordinates: [[...outline, outline[0]!]] },
-    });
-    radiusForm.hidden = !("circle" in shape);
-    if (!("circle" in shape)) return;
-    const { center, radius, unit } = shape.circle;
-    circleCenter = () => center;
-    radiusInput.value = String(radius);
-    radiusInput.setCustomValidity("");
-    unitSelect.value = unit;
-  };
-
-  /** Stop drawing, and go back to the last shape if there is one. */
+  /** Stop drawing, and go back to the areas that were there. */
   const cancelDrawing = () => {
-    if (!entry) return reset();
     const hadFocus = panel.contains(document.activeElement);
     endDrawing();
-    if (hadFocus) drawButton.focus();
-    if (!entry.message) return void count(entry);
-    place(entry);
-    show(entry.message);
+    status.textContent = "";
+    render(entries.length ? undefined : "");
+    if (hadFocus) (entries.length > 1 ? compareButton : drawButton).focus();
   };
 
-  /** Move the map if the shape is partly hidden, by the panel for example, or too small to see. */
-  const bringIntoView = (outline: Point[], animate: boolean) => {
+  /** Move the map if shapes are partly hidden, by the panel for example, or too small to see. */
+  const bringIntoView = (outlines: Point[][], animate: boolean) => {
     const { clientWidth: width, clientHeight: height } = map.getContainer();
     const box = panel.getBoundingClientRect();
-    // The map can be scrolled round the globe, so look at the nearest copy of the shape.
-    const [left0, , right0] = edges(outline);
-    const turns = Math.round((map.getCenter().lng - (left0 + right0) / 2) / 360);
-    const nearest = outline.map(([lng, lat]): Point => [lng + turns * 360, lat]);
-    const [left, top, right, bottom] = edges(nearest.map((point): Point => {
-      const { x, y } = map.project(point);
-      return [x, y];
-    }));
-    const onScreen = left >= 0 && right <= width && top >= 0 && bottom <= height;
+    // The map can be scrolled round the globe, so look at the nearest copy of each shape.
+    let near = map.getCenter().lng;
+    const copies = outlines.map((outline) => {
+      const [left, , right] = edges(outline);
+      const turns = Math.round((near - (left + right) / 2) / 360);
+      near = (left + right) / 2 + turns * 360;
+      return outline.map(([lng, lat]): Point => [lng + turns * 360, lat]);
+    });
+    const onScreen = (points: Point[]) =>
+      edges(points.map((point): Point => {
+        const { x, y } = map.project(point);
+        return [x, y];
+      }));
+    const [left, top, right, bottom] = onScreen(copies.flat());
+    const size = Math.max(right - left, bottom - top);
+    const isInside = left >= 0 && right <= width && top >= 0 && bottom <= height;
     const covered = right > box.left && left < box.right && bottom > box.top && top < box.bottom;
-    if (onScreen && !covered && Math.max(right - left, bottom - top) > 40) return;
+    if (isInside && !covered && size > 40) return;
     // On a wide screen the panel is at the side. Otherwise it is at the bottom.
     const beside = width - box.right > width / 3;
     const padding = beside
       ? { top: 24, left: box.right + 24, right: 56, bottom: 48 }
       : { top: 16, left: 16, right: 16, bottom: Math.min(height - box.top + 16, height - 136) };
-    map.fitBounds(edges(nearest), { padding, maxZoom: 17, animate });
+    map.fitBounds(edges(copies.flat()), { padding, maxZoom: 17, animate });
+  };
+
+  /** Show a new area with the others, unless they are so far apart that it would be a dot. */
+  const showWithOthers = (entry: Entry) => {
+    const span = (points: Point[]) => {
+      const [left, top, right, bottom] = edges(points);
+      return Math.max(right - left, bottom - top);
+    };
+    const all = entries.map(({ outline }) => outline);
+    const fit = all.every((outline) => span(outline) > span(all.flat()) / 8);
+    bringIntoView(fit ? all : [entry.outline], true);
   };
 
   const findPeople = async (outline: Point[]) => {
@@ -342,56 +503,49 @@ function start(): void {
     ]);
     // A US-only number doesn't change when the world's data does, so its link shouldn't either.
     const worldVersion = !usData || hasEstimate(elsewhere?.population) ? world?.version : undefined;
-    return { us, world: elsewhere?.population, version: [usData?.version, worldVersion].filter(Boolean).join("-") };
+    return { us, world: elsewhere?.population, versions: [usData?.version, worldVersion] as const };
   };
 
-  /**
-   * Show a finished shape and count the people in it. `linkVersion` is the version of the data
-   * that a link was made with.
-   */
-  const count = async (next: Entry, linkVersion?: string) => {
-    const { shape, outline } = next;
-    entry = next;
-    setDrawing(false);
-    place(next);
-    if (linkVersion === undefined) setLink(""); // The address may still hold the last shape.
-    const mine = ++latest;
-    show({ title: "Counting…" });
+  /** Count the people in an area, and show them. */
+  const count = async (entry: Entry) => {
+    delete entry.failed;
+    render(entries.length > 1 ? "" : undefined);
     try {
-      const { us, world, version } = await findPeople(outline).catch((error: unknown) => {
+      const { outline } = entry;
+      const { us, world, versions } = await findPeople(outline).catch((error: unknown) => {
         if (!(error instanceof Refused && error.status === 404)) throw error;
         forgetData();
         return findPeople(outline);
       });
-      if (mine !== latest) return;
-      const outside = outline.some(([x, y]) => x < west || x > east || y < south || y > north);
+      const people = us.population + (world ?? 0);
+      const isEstimate = hasEstimate(world);
       // A number that is mostly guesswork at the edges isn't worth comparing.
       const vague = us.high - us.low > us.population / 2;
-      const found: Result = describe(us, world);
-      next.message = {
-        ...found,
-        comparison: vague ? undefined : compare(us.population + (world ?? 0), hasEstimate(world), outline),
-        note:
-          onlyCounts && outside
-            ? `Only ${onlyCounts} is counted from the Census so far.`
-            : linkVersion !== undefined && linkVersion !== version
-              ? "The population data has changed since this link was made, so the number may have too."
-              : "",
-        action: "share",
-      };
-      next.link = writeLink(shape, version);
-      show(next.message);
-      setLink(next.link);
+      const comparison = vague ? undefined : compare(people, isEstimate, outline);
+      entry.found = { ...describe(us, world), comparison, people, isEstimate, versions };
     } catch (error) {
-      if (mine !== latest) return;
       console.error(error);
-      show({
-        title: "The count didn't finish",
-        brief: "Check your connection and try again. If it keeps happening, this free site may have reached its daily limit, which resets at midnight UTC.",
-        action: "retry",
-      });
+      entry.failed = true;
     }
-    bringIntoView(outline, linkVersion === undefined);
+    if (!entries.includes(entry)) return; // It was replaced or removed.
+    const several = entries.length > 1;
+    render(several ? sentences(`${nameOf(entry)}: ${entry.found?.title ?? "the count didn't finish"}`) : undefined);
+    if (several) status.textContent += ` ${sentences(headline.textContent!, note.textContent!)}`;
+  };
+
+  /** Take a finished shape: a new area, or a new size for the circle that is shown. */
+  const accept = (shape: Shape, outline: Point[]) => {
+    const old = drawing ? undefined : chosen;
+    const entry: Entry = { shape, outline, slot: old?.slot ?? (adding ? freeSlot() : 0), name: old?.name };
+    entries = old ? entries.map((other) => (other === old ? entry : other)) : adding ? [...entries, entry] : [entry];
+    chosen = old && entry;
+    drawing = circleCenter = linkVersion = undefined;
+    adding = false;
+    setLink(""); // The address may still hold what was there before.
+    drawAreas();
+    void count(entry).then(() => {
+      if (!drawing && entries.includes(entry)) showWithOthers(entry);
+    });
   };
 
   /** Count a drawn line. Returns whether it made a shape. */
@@ -409,11 +563,11 @@ function start(): void {
     if (isWiderThanWorld(ring)) {
       return refuse("That shape is wider than the world", "Zoom in, so the map shows each place only once.");
     }
-    void count({ shape: { ring }, outline: pairs(ring) });
+    accept({ ring }, pairs(ring));
     return true;
   };
 
-  const countCircle = (wanted: Circle, linkVersion?: string): boolean => {
+  const countCircle = (wanted: Circle): boolean => {
     const circle = tidyCircle(wanted);
     const outline = circleOutline(circle);
     if (!outline) {
@@ -422,11 +576,11 @@ function start(): void {
       radiusInput.reportValidity();
       return false;
     }
-    void count({ shape: { circle }, outline }, linkVersion);
+    accept({ circle }, outline);
     return true;
   };
 
-  /** Show the shape in the address, if it has one. */
+  /** Show the shapes in the address, if it has any. */
   const openLink = (link: ReturnType<typeof readLink>) => {
     if (!link) {
       const damaged = location.hash.length > 1;
@@ -436,17 +590,33 @@ function start(): void {
       }
       return;
     }
-    if ("ring" in link.shape) {
-      void count({ shape: link.shape, outline: pairs(link.shape.ring) }, link.version);
-    } else {
-      countCircle(link.shape.circle, link.version);
-    }
+    const opened = link.shapes.map((shape, slot): Entry => ({
+      shape,
+      outline: outlineOf(shape)!,
+      slot,
+      name: link.names[slot],
+    }));
+    entries = opened;
+    chosen = undefined;
+    linkVersion = link.version;
+    drawAreas();
+    void Promise.all(opened.map(count)).then(() => {
+      if (!drawing && entries === opened) bringIntoView(entries.map(({ outline }) => outline), false);
+    });
   };
 
-  const startDrawing = (title: string, brief: string) => {
-    latest++; // Cancel brings back a count that this interrupts.
+  /** Get ready for a drawing, and return its color. */
+  const startDrawing = (tool: "line" | "circle", title: string, brief: string): string => {
     stopDrawing?.();
-    setDrawing(true);
+    drawing = tool;
+    panel.classList.add("drawing");
+    panel.classList.remove("stroke");
+    result.classList.remove("several");
+    drawButton.hidden = circleButton.hidden = areaList.hidden = nameForm.hidden = true;
+    switchButton.hidden = clearButton.hidden = false;
+    switchButton.textContent = tool === "line" ? "Circle instead" : "Freehand instead";
+    clearButton.textContent = "Cancel";
+    radiusForm.hidden = tool === "line";
     show({ title, brief });
     // Start early; a failure is reported when counting.
     const view = map.getBounds();
@@ -454,21 +624,21 @@ function start(): void {
       void loadData().catch(() => {});
     }
     void loadWorld()?.catch(() => {});
+    return COLORS[adding ? freeSlot() : 0]!;
   };
 
-  drawButton.addEventListener("click", () => {
+  const startLine = () => {
     const prompt = ["Drag around an area", "Lift to finish. Two fingers move the map."] as const;
-    startDrawing(...prompt);
-    radiusForm.hidden = true;
+    const color = startDrawing("line", ...prompt);
     const load = loadEarly();
-    const removeLine = drawLine(map, {
+    const removeLine = drawLine(map, color, {
       change(line) {
         panel.classList.add("stroke"); // The prompt would be in the way.
         load(line);
       },
       cancel() {
         panel.classList.remove("stroke");
-        show({ title: prompt[0], brief: prompt[1] }, true);
+        show({ title: prompt[0], brief: prompt[1] }, "");
       },
       done(line) {
         if (!countLine(line)) return false;
@@ -478,16 +648,16 @@ function start(): void {
       },
     });
     stopDrawing = removeLine;
-  });
+  };
 
-  circleButton.addEventListener("click", (event) => {
-    startDrawing("Drag out from the center", "Or type a radius to use the cross. Tap the map to move it.");
-    radiusForm.hidden = false;
+  const startCircle = (byKeyboard: boolean) => {
+    const prompt = ["Drag out from the center", "Or type a radius to use the cross. Tap the map to move it."] as const;
+    const color = startDrawing("circle", ...prompt);
     radiusInput.setCustomValidity("");
-    const { center, remove } = drawCircle(map, unit, {
+    const { center, remove } = drawCircle(map, color, unit, {
       change({ radius, unit }) {
         radiusInput.value = String(radius);
-        show({ title: `${radius.toLocaleString("en-US")} ${unit}`, brief: "Lift to count." }, true);
+        show({ title: `${radius.toLocaleString("en-US")} ${unit}`, brief: "Lift to count." }, "");
       },
       tap: () => show({ title: "Set the radius", brief: "Type it below, or drag out from the center." }),
       done(circle) {
@@ -498,7 +668,21 @@ function start(): void {
     });
     stopDrawing = remove;
     circleCenter = center;
-    if (event.detail === 0) radiusInput.select(); // Pressed by keyboard, so carry on from there.
+    if (byKeyboard) radiusInput.select(); // Carry on from there.
+  };
+
+  drawButton.addEventListener("click", startLine);
+  circleButton.addEventListener("click", (event) => startCircle(event.detail === 0));
+  switchButton.addEventListener("click", (event) => {
+    if (drawing === "circle") startLine();
+    else startCircle(event.detail === 0);
+  });
+  compareButton.addEventListener("click", (event) => {
+    adding = true;
+    chosen = undefined;
+    // Start with the tool used last. The other one is a tap away.
+    if ("circle" in entries.at(-1)!.shape) startCircle(event.detail === 0);
+    else startLine();
   });
 
   // The browser won't submit the form while there is a complaint about its radius.
@@ -507,25 +691,52 @@ function start(): void {
   unitSelect.addEventListener("change", forgive);
   radiusForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!circleCenter) return;
-    const drawing = stopDrawing;
-    if (!countCircle({ center: circleCenter(), radius: radiusInput.valueAsNumber, unit: unit() })) return;
-    drawing?.();
+    const center = circleCenter?.() ?? (chosen && "circle" in chosen.shape && chosen.shape.circle.center);
+    if (!center || !countCircle({ center, radius: radiusInput.valueAsNumber, unit: unit() })) return;
+    stopDrawing?.();
     stopDrawing = undefined;
   });
 
   retryButton.addEventListener("click", () => {
-    drawButton.focus(); // The button is about to go.
-    if (entry) void count(entry);
+    clearButton.focus(); // The button is about to go.
+    for (const entry of entries) if (entry.failed) void count(entry);
   });
   moreButton.addEventListener("click", () => showDetails(!!detail.hidden));
 
+  renameButton.addEventListener("click", () => {
+    nameForm.hidden = !nameForm.hidden;
+    nameInput.value = nameOf(chosen!);
+    if (!nameForm.hidden) nameInput.select();
+  });
+  nameForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!chosen) return;
+    const name = tidyName(nameInput.value);
+    chosen.name = name === `Area ${chosen.slot + 1}` ? undefined : name;
+    nameForm.hidden = true;
+    drawAreas();
+    render(`Renamed to ${nameOf(chosen)}.`);
+    renameButton.focus();
+  });
+  removeButton.addEventListener("click", () => {
+    const removed = nameOf(chosen!);
+    entries = entries.filter((entry) => entry !== chosen);
+    chosen = linkVersion = undefined;
+    nameForm.hidden = true;
+    setLink("");
+    drawAreas();
+    render(`${removed} removed.`);
+    compareButton.focus();
+  });
+
   shareButton.addEventListener("click", async () => {
-    if (!entry?.message) return;
     const url = location.href;
-    const { title, comparison } = entry.message;
+    const { title, comparison } = entries[0]!.found!;
     const live = title === "1 person" ? "lives" : "live";
-    const text = [/ (person|people)$/.test(title) ? `${title} ${live} in this area.` : `${title}.`, comparison];
+    const text =
+      entries.length > 1
+        ? entries.map((entry) => `${nameOf(entry)}: ${entry.found!.title}.`)
+        : [/ (person|people)$/.test(title) ? `${title} ${live} in this area.` : `${title}.`, comparison];
     // Phones have a good share menu. On computers, copying is quicker.
     if (navigator.share && matchMedia("(pointer: coarse)").matches) {
       try {
@@ -546,13 +757,14 @@ function start(): void {
     const link = readLink(hash);
     reset();
     setLink(hash);
-    if (link) map.jumpTo(map.cameraForBounds(edges(outlineOf(link.shape)!), { padding: firstPadding(), maxZoom: 17 })!);
+    const corners = link?.shapes.flatMap((shape) => outlineOf(shape)!);
+    if (corners) map.jumpTo(map.cameraForBounds(edges(corners), { padding: firstPadding(), maxZoom: 17 })!);
     openLink(link);
   });
 
-  clearButton.addEventListener("click", () => (stopDrawing ? cancelDrawing() : reset()));
+  clearButton.addEventListener("click", () => (drawing ? cancelDrawing() : reset()));
   addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && stopDrawing) cancelDrawing();
+    if (event.key === "Escape" && drawing) cancelDrawing();
   });
 
   map.once("style.load", () => {
@@ -587,14 +799,29 @@ function start(): void {
       type: "fill",
       source: "shape",
       filter: ["==", ["geometry-type"], "Polygon"],
-      paint: { "fill-color": LINE.color, "fill-opacity": 0.15 },
+      paint: { "fill-color": ["get", "color"], "fill-opacity": 0.15 },
     });
     map.addLayer({
       id: "shape-line",
       type: "line",
       source: "shape",
+      filter: ["==", ["geometry-type"], "Polygon"],
       layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": LINE.color, "line-width": LINE.width },
+      paint: { "line-color": ["get", "color"], "line-width": LINE_WIDTH },
+    });
+    map.addLayer({
+      id: "shape-name",
+      type: "symbol",
+      source: "shape",
+      filter: ["==", ["geometry-type"], "Point"],
+      layout: {
+        "text-field": ["get", "name"],
+        "text-font": ["Noto Sans Bold"],
+        "text-size": 16,
+        "text-allow-overlap": true,
+        "text-ignore-placement": true,
+      },
+      paint: { "text-color": ["get", "color"], "text-halo-color": "#fff", "text-halo-width": 2 },
     });
     drawButton.hidden = circleButton.hidden = false;
     if (location.hash.length > 1) openLink(readLink(location.hash));

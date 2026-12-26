@@ -1,8 +1,8 @@
 import { LngLat, type Map } from "maplibre-gl";
 import { circleOutline, METERS, roundRadius, type Circle, type Point, type Unit } from "./circle";
 
-/** How the line looks, both while it is drawn and once it is part of the map. */
-export const LINE = { color: "#c2185b", width: 3 };
+/** How wide the line is, both while it is drawn and once it is part of the map. */
+export const LINE_WIDTH = 3;
 
 /** A finger or mouse has to move this far, in pixels, to be dragging and not just tapping. */
 const DRAG = 8;
@@ -25,7 +25,7 @@ interface Handlers {
  * It has a canvas to draw on, because redrawing the whole map for every movement is far too
  * slow on phones. `paint` draws everything afresh, and also runs when the map moves.
  */
-function openOverlay(map: Map, paint: (pen: CanvasRenderingContext2D) => void, on: Handlers) {
+function openOverlay(map: Map, color: string, paint: (pen: CanvasRenderingContext2D) => void, on: Handlers) {
   const overlay = document.createElement("div");
   overlay.className = "draw-overlay";
   const canvas = document.createElement("canvas");
@@ -62,8 +62,8 @@ function openOverlay(map: Map, paint: (pen: CanvasRenderingContext2D) => void, o
     canvas.width = Math.round(overlay.clientWidth * scale); // Setting the size also clears it.
     canvas.height = Math.round(overlay.clientHeight * scale);
     pen.scale(scale, scale);
-    pen.strokeStyle = LINE.color;
-    pen.lineWidth = LINE.width;
+    pen.strokeStyle = color;
+    pen.lineWidth = LINE_WIDTH;
     pen.lineCap = "round";
     pen.lineJoin = "round";
     paint(pen);
@@ -152,10 +152,11 @@ function trace(map: Map, pen: CanvasRenderingContext2D, points: Point[], closed 
  */
 export function drawLine(
   map: Map,
+  color: string,
   on: { change(line: Point[]): void; cancel(): void; done(line: Point[]): boolean },
 ): () => void {
   let line: Point[] = [];
-  const overlay = openOverlay(map, (pen) => line.length > 1 && trace(map, pen, line), {
+  const overlay = openOverlay(map, color, (pen) => line.length > 1 && trace(map, pen, line), {
     start(point) {
       line = [point];
     },
@@ -188,6 +189,7 @@ export function drawLine(
  */
 export function drawCircle(
   map: Map,
+  color: string,
   unit: () => Unit,
   on: { change(circle: Circle): void; tap(): void; done(circle: Circle): void },
 ): { center: () => Point; remove: () => void } {
@@ -207,7 +209,7 @@ export function drawCircle(
     const outline = circle && circleOutline(circle);
     if (outline) trace(map, pen, outline, true);
   };
-  const overlay = openOverlay(map, paint, {
+  const overlay = openOverlay(map, color, paint, {
     start(point) {
       chosenBefore = chosen;
       chosen = point;
