@@ -407,8 +407,10 @@ function start(): void {
       {
         title: (isCounted && sideBySide(areas)) || "",
         comparison: chosen?.found?.comparison,
-        brief: chosen?.found?.brief ?? "",
-        lines: chosen?.found?.lines ?? [],
+        lines: [
+          ...(chosen?.found?.lines ?? []),
+          ...(overlapNote(areas) ? ["People where areas overlap are counted in each of them."] : []),
+        ],
         note: sentences(overlapNote(areas), ...notes, hasFailed ? failure : ""),
         buttons: [
           ...(hasFailed ? [retryButton] : []),

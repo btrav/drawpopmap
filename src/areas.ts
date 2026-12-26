@@ -27,7 +27,7 @@ export function sideBySide(areas: Area[]): string | undefined {
     return `${areas[0]!.name} and ${areas[1]!.name} have about the same number of people`;
   }
   const rounded = times < 10 ? Number(times.toFixed(1)) : Math.round(times);
-  return `${more.name} has about ${rounded.toLocaleString("en-US")} times as many people as ${fewer.name}`;
+  return `${more.name} has ${rounded.toLocaleString("en-US")} times as many people as ${fewer.name}`;
 }
 
 /** Say so if some people are counted in more than one area. */
@@ -39,7 +39,7 @@ export function overlapNote(areas: Area[]): string | undefined {
       .map((b) => [a, b] as const),
   );
   if (!pairs.length) return undefined;
-  if (pairs.length > 1) return "Some areas overlap, so some people are counted more than once.";
+  if (pairs.length > 1) return "Some areas overlap.";
   const [[a, b]] = pairs as [readonly [Area, Area]];
-  return `${a.name} and ${b.name} overlap, so some people are counted in both.`;
+  return `${a.name} and ${b.name} overlap.`;
 }
