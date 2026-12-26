@@ -166,8 +166,13 @@ export function tidyName(text: string): string | undefined {
   return [...plain].slice(0, MAX_NAME).join("").trim() || undefined;
 }
 
-/** Versions in links from the first days of the site, and what the same data is called now. */
-const RENAMED: Record<string, string> = { "6db3d52f8b": "c235956f9a", "6a5ab34a0f": "5b20f9a2ed" };
+/** What the same data was called in older links. */
+const RENAMED: Record<string, string> = {
+  "6db3d52f8b": "5463d54717",
+  c235956f9a: "5463d54717",
+  "6a5ab34a0f": "726d814db5",
+  "5b20f9a2ed": "726d814db5",
+};
 
 /** Read a link's shapes, their names and the data version, or nothing if any shape is damaged. */
 export function readLink(

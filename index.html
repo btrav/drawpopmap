@@ -7,6 +7,9 @@
     <title>DrawPopMap: draw a shape, see how many people live there</title>
     <!-- Fetch the map style while the code loads. Must be the same address as BASE_STYLE_URL. -->
     <link rel="preload" href="https://tiles.openfreemap.org/styles/positron" as="fetch" crossorigin />
+    <!-- The population data. Must be the same addresses as in config.ts. -->
+    <link rel="preconnect" href="https://drawpopmap-us.benjamintravis.com" crossorigin />
+    <link rel="preconnect" href="https://drawpopmap-world.benjamintravis.com" crossorigin />
   </head>
   <body>
     <main id="map" aria-label="World map"></main>
@@ -62,6 +65,6 @@
     </section>
     <!-- Always here, so that screen readers notice when its text changes. -->
     <p id="status" class="unseen" role="status"></p>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/start.ts"></script>
   </body>
 </html>
