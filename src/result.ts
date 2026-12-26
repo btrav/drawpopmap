@@ -14,7 +14,7 @@ export interface Result {
  * by spreading state totals over buildings, then compared 1,000 circles with block counts. The
  * number of people shown predicted the error better than the size of the circle did.
  */
-const ERRORS = [
+export const ERRORS = [
   { people: 1_000_000, typical: 5, bad: 15 },
   { people: 100_000, typical: 15, bad: 35 },
   { people: 10_000, typical: 20, bad: 55 },

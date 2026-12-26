@@ -1,6 +1,6 @@
 # DrawPopMap
 
-Draw a freehand shape or a circle anywhere on a world map and see how many people live inside it. In the US it counts 2020 Census blocks. Elsewhere it shows an estimate.
+Draw a freehand shape or a circle anywhere on a world map and see how many people live inside it. In the US it counts 2020 Census blocks. Elsewhere it shows an estimate. [How we count](https://benjamintravis.com/drawpopmap/how-we-count.html) explains how far to trust each.
 
 **Status:** early. You can draw a shape or circle anywhere in the 50 states and DC. Share sends a link that shows the same shape and number.
 
