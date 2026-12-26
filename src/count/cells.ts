@@ -11,8 +11,8 @@ export interface Cells {
   people: Float64Array;
   /**
    * Corners in grid units from the tile's top left, 8 numbers a square: along the top from
-   * west to east, then back along the bottom. A square belongs to the tile its middle is in, and
-   * is trimmed to that tile, so tiles never overlap and all its people stay inside.
+   * west to east, then back along the bottom. A square belongs to the tile its middle is in, so
+   * it can stick out of the tile by up to half its size.
    */
   corners: Float64Array;
 }
@@ -60,7 +60,6 @@ export function readCells(data: ArrayBuffer | Uint8Array, x: number, y: number, 
   if (at !== bytes.length) throw new Error("A population tile is damaged");
 
   const size = GRID_SIZE / 2 ** zoom;
-  const trim = (value: number) => Math.max(0, Math.min(size, value));
   const corners = new Float64Array(n * 8);
   let row = -1;
   let above = rowLine(0);
@@ -73,9 +72,9 @@ export function readCells(data: ArrayBuffer | Uint8Array, x: number, y: number, 
       row = down;
     }
     const west = WEST + (left + (places[i]! % width)) * CELL;
-    const across = (meters: number, scale: number) => trim(GRID_SIZE / 2 + meters * scale - x * size);
-    const upper = trim(above.y - y * size);
-    const lower = trim(below.y - y * size);
+    const across = (meters: number, scale: number) => GRID_SIZE / 2 + meters * scale - x * size;
+    const upper = above.y - y * size;
+    const lower = below.y - y * size;
     corners.set(
       [
         across(west, above.scale),

@@ -32,11 +32,11 @@ test("steps run along each row and then down, and neighbors share an edge", () =
   expect([a![6], a![7], a![4], a![5]]).toEqual([c![0], c![1], c![2], c![3]]);
 });
 
-test("a square that sticks out of its tile is trimmed to it", () => {
-  const { corners } = readCells(pack(ROW, COLUMN - 100, 200, 200, ...Array(200).fill(1), ...Array(200).fill(10)).slice(), tx, ty, 12);
-  expect(Math.min(...corners)).toBeGreaterThanOrEqual(0);
-  expect(Math.max(...corners)).toBeLessThanOrEqual(4096);
-  expect(Math.abs(signedArea(corners.slice(800, 808)))).toBeGreaterThan(0);
+test("a square that sticks out of its tile keeps its full size", () => {
+  const { corners } = readCells(pack(ROW, COLUMN - 100, 200, 200, ...Array(200).fill(1), ...Array(200).fill(10)), tx, ty, 12);
+  expect(Math.min(...corners)).toBeLessThan(0);
+  const areas = Array.from({ length: 200 }, (_, i) => Math.abs(signedArea(corners.slice(i * 8, i * 8 + 8))));
+  for (const area of areas) expect(area).toBeCloseTo(areas[0]!, 1);
 });
 
 test("damaged tiles are refused", () => {
