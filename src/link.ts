@@ -1,10 +1,8 @@
-import { circleOutline, MIN_RADIUS, type Circle } from "./circle";
+import { MIN_RADIUS, type Point, type Unit } from "./circle";
 import { signedArea } from "./count/area";
 import { GRID_SIZE } from "./count/count";
 import { largestLoop } from "./loop";
-
-/** A finished shape. Links hold exactly what was counted, so every device gets the same number. */
-export type Shape = { circle: Circle } | { ring: number[] };
+import { centerOf, outlineOf, withCenter, type Shape, type Sized } from "./shape";
 
 const MAX_POINTS = 200;
 /** How many shapes can be compared. */
@@ -78,9 +76,10 @@ export function tidyRing(line: number[], pixel: number): number[] {
 }
 
 /** Put a center in the usual -180 to 180, to about a meter, which is as exact as links are. */
-export function tidyCircle({ center: [lng, lat], ...rest }: Circle): Circle {
+export function tidySized(shape: Sized): Sized {
+  const [lng, lat] = centerOf(shape);
   const wrapped = lng - 360 * Math.floor((lng + 180) / 360);
-  return { ...rest, center: [Number(wrapped.toFixed(5)), Number(lat.toFixed(5))] };
+  return withCenter(shape, [Number(wrapped.toFixed(5)), Number(lat.toFixed(5))]);
 }
 
 /** Five bits a character, lowest first; the sixth says more follow. Negatives go on odd numbers. */
@@ -134,25 +133,31 @@ function decodeRing(text: string): number[] | undefined {
 
 /**
  * The part of the address after "#". It never leaves the browser, so no server sees the shapes.
- * Each shape is an "s" or a "c", in order, with an "n" after it if it was named, so links from before shapes could be compared still work.
+ * Each shape is an "s", a "c" or an "r" (freehand, circle or rectangle), in order, with an "n" after
+ * it if it was named. Links from before shapes could be compared still work.
  */
 export function writeLink(shapes: Shape[], version: string, names: (string | undefined)[] = []): string {
   const parts = shapes.map((shape, i) => {
     const name = names[i] ? `&n=${encodeURIComponent(names[i])}` : "";
     if ("ring" in shape) return `s=${encodeRing(shape.ring)}${name}`;
-    const { center, radius, unit } = shape.circle;
-    return `c=${center.join()},${radius}${unit}${name}`;
+    if ("circle" in shape) return `c=${shape.circle.center.join()},${shape.circle.radius}${shape.circle.unit}${name}`;
+    const { center, width, height, unit } = shape.box;
+    return `r=${center.join()},${width}x${height}${unit}${name}`;
   });
   return `#${[...parts, `v=${version}`].join("&")}`;
 }
 
-function decodeCircle(text: string): Circle | undefined {
-  const found = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(\d+(?:\.\d+)?)(miles|km)$/.exec(text);
+/** Read "lng,lat,size", where a box has "width x height" for its size. */
+function decodeSized(text: string, isBox: boolean): Sized | undefined {
+  const number = "(\\d+(?:\\.\\d+)?)";
+  const found = new RegExp(`^(-?${number}),(-?${number}),${number}${isBox ? `x${number}` : "()"}(miles|km)$`).exec(text);
   if (!found) return undefined;
-  const [lng, lat, radius] = found.slice(1, 4).map(Number) as [number, number, number];
-  const circle: Circle = { center: [lng, lat], radius, unit: found[4] as Circle["unit"] };
-  if (Math.abs(lng) > 180 || Math.abs(lat) > 85 || radius < MIN_RADIUS || !circleOutline(circle)) return undefined;
-  return circle;
+  const center: Point = [Number(found[1]), Number(found[3])];
+  const [size, height, unit] = [Number(found[5]), Number(found[6]), found[7] as Unit];
+  const shape: Sized = isBox ? { box: { center, width: size, height, unit } } : { circle: { center, radius: size, unit } };
+  if (Math.abs(center[0]) > 180 || Math.abs(center[1]) > 85 || size < MIN_RADIUS) return undefined;
+  if ((isBox && height < MIN_RADIUS) || !outlineOf(shape)) return undefined;
+  return shape;
 }
 
 /** Tidy a name someone typed or sent. It is only ever shown as plain text. */
@@ -174,12 +179,12 @@ export function readLink(
   const names: (string | undefined)[] = [];
   for (const [name, text] of parts) {
     if (name === "n" && shapes.length) names[shapes.length - 1] = tidyName(text);
-    if (name !== "s" && name !== "c") continue;
+    if (name !== "s" && name !== "c" && name !== "r") continue;
     const ring = name === "s" ? decodeRing(text) : undefined;
-    const circle = name === "c" ? decodeCircle(text) : undefined;
+    const sized = name === "s" ? undefined : decodeSized(text, name === "r");
     if (shapes.length === MAX_SHAPES) return undefined;
     if (ring) shapes.push({ ring });
-    else if (circle) shapes.push({ circle });
+    else if (sized) shapes.push(sized);
     else return undefined;
     names.push(undefined);
   }

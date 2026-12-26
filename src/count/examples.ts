@@ -1,10 +1,10 @@
 /** Count the first screen's examples and save the numbers. Run: npm run examples */
 import { writeFileSync } from "node:fs";
-import { circleOutline } from "../circle";
 import { MAX_TILES } from "../config";
 import { EXAMPLES } from "../examples";
-import { readLink, type Shape } from "../link";
+import { readLink } from "../link";
 import type { Counts } from "../result";
+import { outlineOf, type Shape } from "../shape";
 import { countAnywhere, toGrid } from "./count";
 import { localFiles, openLocal } from "./local";
 import { countWorld, openWorld } from "./world";
@@ -14,8 +14,7 @@ const files = localFiles("world");
 const worldData = await openWorld(files.readFile);
 
 async function count(shape: Shape): Promise<Counts> {
-  const outline = "circle" in shape ? circleOutline(shape.circle)! : [];
-  const ring = "ring" in shape ? shape.ring : outline.flatMap(([lng, lat]) => toGrid(lng, lat));
+  const ring = "ring" in shape ? shape.ring : outlineOf(shape)!.flatMap(([lng, lat]) => toGrid(lng, lat));
   const us = await countAnywhere(ring, usData.grid, usData.loadTile, MAX_TILES);
   const { population: world } = await countWorld(ring, worldData, MAX_TILES);
   // Name the same data versions as the site does, or a shared link would say that the data changed.

@@ -40,9 +40,11 @@
           <a href="./how-we-count.html">How we count</a>
         </div>
       </div>
-      <form id="radius-form" hidden>
-        <label for="radius">Radius</label>
-        <input id="radius" type="number" inputmode="decimal" min="0.01" step="any" value="10" required />
+      <form id="size-form" hidden>
+        <label id="size-label" for="size">Radius</label>
+        <input id="size" type="number" inputmode="decimal" min="0.01" step="any" value="10" required />
+        <label id="height-label" for="height" aria-label="Height" hidden>×</label>
+        <input id="height" type="number" inputmode="decimal" min="0.01" step="any" value="10" required hidden disabled />
         <select id="unit" aria-label="Unit">
           <option value="miles">miles</option>
           <option value="km">km</option>
@@ -52,7 +54,7 @@
       <div id="buttons">
         <button id="draw" type="button" hidden>Draw a shape</button>
         <button id="circle" type="button" hidden>Circle</button>
-        <button id="switch" type="button" hidden></button>
+        <button id="box" type="button" hidden>Box</button>
         <button id="clear" type="button" hidden>Clear</button>
       </div>
     </section>
