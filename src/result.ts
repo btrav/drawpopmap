@@ -2,7 +2,9 @@ import type { Count } from "./count/count";
 
 export interface Result {
   title: string;
-  /** Lines of explanation, each its own paragraph. */
+  /** Where the number is from and how far to trust it, in a few words. */
+  brief: string;
+  /** More about that, each its own paragraph. */
   lines: string[];
 }
 
@@ -12,10 +14,12 @@ export interface Result {
  *
  * We made our own estimates for the US the way the grid's makers do where census data is coarse,
  * by spreading state totals over buildings, then compared 1,000 circles with block counts. The
- * number of people shown predicted the error better than the size of the circle did.
+ * number of people shown predicted the error better than the size of the circle did, except from
+ * a million up. There, circles up to 50 km did much worse than ones as big as a state, so that row
+ * is for those alone (59 circles: 12% and 26%).
  */
 export const ERRORS = [
-  { people: 1_000_000, typical: 5, bad: 15 },
+  { people: 1_000_000, typical: 10, bad: 25 },
   { people: 100_000, typical: 15, bad: 35 },
   { people: 10_000, typical: 20, bad: 55 },
   { people: 1000, typical: 30, bad: 70 },
@@ -47,38 +51,46 @@ export function about(count: number, step = stepOf(count)): string {
 /** Whether the world grid adds anyone to the number shown. */
 export const hasEstimate = (world: number | undefined): world is number => world !== undefined && world >= 0.5;
 
+const CUT = "depending on where people live in the blocks your line cuts through";
+const EXTREMES = "Those are the extremes. The truth is usually much closer to the main number.";
+
 /**
  * What to show for the people counted in US blocks and, if it was asked, in the world grid.
- * `intro` is a sentence about the shape itself.
  */
-export function describe(us: Count, world?: number, intro = ""): Result {
-  const introduce = (line: string) => (intro ? `${intro} ${line}` : line);
+export function describe(us: Count, world?: number): Result {
+  const lowest = Math.floor(us.low + 1e-6);
+  const highest = Math.ceil(us.high - 1e-6);
+  const range = highest > lowest && `between ${exact(lowest)} and ${exact(highest)}`;
   if (!hasEstimate(world)) {
-    const lowest = Math.floor(us.low + 1e-6);
-    const highest = Math.ceil(us.high - 1e-6);
-    const title = people(exact(us.population));
-    if (world !== undefined && highest === 0) return { title, lines: [introduce("Nobody is recorded as living here.")] };
-    const range = `Between ${exact(lowest)} and ${exact(highest)}, depending on where people live in the blocks your line cuts through.`;
-    return { title, lines: [introduce(`2020 Census.${highest > lowest ? ` ${range}` : ""}`)] };
+    // Among US homes, an empty shape is empty. Anywhere else, the data may have missed someone.
+    if (world !== undefined && highest === 0 && !us.tilesLoaded) {
+      return { title: "Nobody recorded here", brief: "Outside the US, small settlements can be missing.", lines: [] };
+    }
+    return {
+      title: people(exact(us.population)),
+      brief: range ? `2020 Census, ${range}` : "2020 Census",
+      lines: range ? [`The count is ${range}, ${CUT}. ${EXTREMES}`] : [],
+    };
   }
 
   const found = ERRORS.find((e) => world >= e.people);
   const number = found ? `About ${about(world)}` : `Fewer than ${TOO_FEW}`;
-  const size = found && `typically off by ${found.typical}%, sometimes ${found.bad}% or more, going by our US tests.`;
+  const size = found && `typically off by ${found.typical}%`;
+  const often = found ? `, and 1 in 10 is off by ${found.bad}% or more, going by our US tests` : "";
   const trust =
     world >= WEAK
-      ? `Estimates like this are ${size}`
-      : `This is a weak estimate, because it covers few people.${size ? ` Ones like it are ${size}` : ""}`;
+      ? `Estimates like this are ${size}${often}.`
+      : `This is a weak estimate, because it covers few people.${size ? ` Ones like it are ${size}${often}.` : ""}`;
   if (us.population < 0.5) {
-    return { title: `${number} people`, lines: [introduce("2020 estimate, not a census count."), trust] };
+    const kind = world >= WEAK ? "2020 estimate" : "Weak 2020 estimate";
+    return { title: `${number} people`, brief: size ? `${kind}, ${size}` : kind, lines: [`Not a census count. ${trust}`] };
   }
   return {
     title: `About ${about(us.population + world, stepOf(world))} people`,
+    brief: `${exact(us.population)} in the US, ${number.toLowerCase()} elsewhere`,
     lines: [
-      ...(intro ? [intro] : []),
-      `US states: ${exact(us.population)} (2020 Census)`,
-      `Elsewhere: ${number.toLowerCase()} (2020 estimate)`,
-      trust,
+      `The US part is from the 2020 Census${range ? `. It is ${range}, ${CUT}. ${EXTREMES}` : "."}`,
+      `The rest is a 2020 estimate. ${trust}`,
     ],
   };
 }
