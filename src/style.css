@@ -110,7 +110,7 @@ body {
   color: #ad1457;
 }
 
-#sharing {
+#actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -118,8 +118,60 @@ body {
   margin-top: 0.5rem;
 }
 
-#retry {
+/* With several areas, the list matters most and the sentence above it is only a summary. */
+#result.several #headline {
+  font-size: 1.0625rem;
+}
+
+#areas {
+  margin: 0.25rem -0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+#panel #areas button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 0.5rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: none;
+  text-align: left;
+}
+
+#panel #areas button[aria-pressed="true"] {
+  background: #eee;
+}
+
+#areas .swatch {
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 50%;
+  background: var(--color);
+}
+
+/* As long as the area's share of the biggest one's people. */
+#areas .bar {
+  grid-column: 2 / -1;
+  width: var(--share);
+  height: 0.25rem;
+  border-radius: 99px;
+  background: var(--color);
+}
+
+#name-form {
+  display: flex;
+  gap: 0.5rem;
   margin-top: 0.5rem;
+}
+
+#name {
+  flex: 1;
+  min-width: 0;
 }
 
 .unseen {
@@ -147,6 +199,7 @@ body {
 }
 
 /* Text under 1rem makes iPhones zoom in on the page when it is tapped. */
+#name,
 #radius-form :is(input, select) {
   box-sizing: border-box;
   height: 2.5rem;
@@ -191,8 +244,15 @@ body {
 }
 
 #panel #result button {
-  border: 1px solid #767676;
   box-shadow: none;
+}
+
+#panel #result :is(#actions, #name-form) button {
+  border: 1px solid #767676;
+}
+
+#panel #actions button {
+  padding: 0 1rem;
 }
 
 #radius-form button {

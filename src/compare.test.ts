@@ -12,9 +12,9 @@ const box = (west: number, south: number, east: number, north: number): Point[] 
 const nowhere = box(-40, 30, -39, 31);
 
 test("US counts are compared with official US counts", () => {
-  expect(compare(1_476_088, false, nowhere)).toBe("About as many people as Hawaii (1,455,271).");
-  expect(compare(235_000, false, nowhere)).toBe("About as many people as Boise, Idaho (235,684).");
-  expect(compare(17_260_000, false, nowhere)).toBe("About twice as many people as Virginia (8,631,393).");
+  expect(compare(1_476_088, false, nowhere)).toBe("About as many people as Hawaii.");
+  expect(compare(235_000, false, nowhere)).toBe("About as many people as Boise, Idaho.");
+  expect(compare(17_260_000, false, nowhere)).toBe("About twice as many people as Virginia.");
 });
 
 test("a place inside the shape is skipped, on any turn of the globe", () => {
@@ -23,7 +23,7 @@ test("a place inside the shape is skipped, on any turn of the globe", () => {
 });
 
 test("estimates and counts above the largest state are compared with countries", () => {
-  expect(compare(5_800_000, true, nowhere)).toMatch(/^About as many people as [A-Z][a-z ]+ \(5\.\d million\)\.$/);
+  expect(compare(5_800_000, true, nowhere)).toMatch(/^About as many people as [A-Z][a-z ]+\.$/);
   expect(compare(125_000_000, false, nowhere)).toMatch(/Mexico|Japan/);
 });
 

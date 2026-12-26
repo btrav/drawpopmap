@@ -1,6 +1,5 @@
 import type { Point } from "./circle";
 import { COUNTRIES, US_PLACES } from "./places";
-import { about } from "./result";
 
 interface Place {
   name: string;
@@ -52,7 +51,6 @@ export function compare(people: number, isEstimate: boolean, outline: Point[]): 
   const largestUS = usPlaces.at(-1)!.people;
   const useCountries = isEstimate || people > largestUS * (1 + CLOSE);
   const places = (useCountries ? countries : usPlaces).filter(isOutside);
-  const number = (place: Place) => (useCountries ? about(place.people) : place.people.toLocaleString("en-US"));
 
   for (const [times, words, close] of [
     [1, "as many", CLOSE],
@@ -61,7 +59,7 @@ export function compare(people: number, isEstimate: boolean, outline: Point[]): 
   ] as const) {
     const off = (place: Place) => Math.abs(place.people * times - people) / people;
     const best = places.reduce<Place | undefined>((a, b) => (a && off(a) <= off(b) ? a : b), undefined);
-    if (best && off(best) <= close) return `About ${words} people as ${best.name} (${number(best)}).`;
+    if (best && off(best) <= close) return `About ${words} people as ${best.name}.`;
   }
   return undefined;
 }

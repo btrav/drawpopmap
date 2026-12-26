@@ -7,7 +7,11 @@ import { largestLoop } from "./loop";
 export type Shape = { circle: Circle } | { ring: number[] };
 
 const MAX_POINTS = 200;
-const MAX_LINK = 4000;
+/** How many shapes can be compared. */
+export const MAX_SHAPES = 4;
+/** The longest name for a shape. */
+export const MAX_NAME = 30;
+const MAX_LINK = 9500;
 const DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /** Drop points that are within `tolerance` of a straight line between the points kept. */
@@ -128,24 +132,53 @@ function decodeRing(text: string): number[] | undefined {
   return usable ? ring : undefined;
 }
 
-/** The part of the address after "#". It never leaves the browser, so no server sees the shape. */
-export function writeLink(shape: Shape, version: string): string {
-  if ("ring" in shape) return `#s=${encodeRing(shape.ring)}&v=${version}`;
-  const { center, radius, unit } = shape.circle;
-  return `#c=${center.join()},${radius}${unit}&v=${version}`;
+/**
+ * The part of the address after "#". It never leaves the browser, so no server sees the shapes.
+ * Each shape is an "s" or a "c", in order, with an "n" after it if it was named, so links from before shapes could be compared still work.
+ */
+export function writeLink(shapes: Shape[], version: string, names: (string | undefined)[] = []): string {
+  const parts = shapes.map((shape, i) => {
+    const name = names[i] ? `&n=${encodeURIComponent(names[i])}` : "";
+    if ("ring" in shape) return `s=${encodeRing(shape.ring)}${name}`;
+    const { center, radius, unit } = shape.circle;
+    return `c=${center.join()},${radius}${unit}${name}`;
+  });
+  return `#${[...parts, `v=${version}`].join("&")}`;
 }
 
-/** Read a link's shape and data version, or nothing if any of it is damaged. */
-export function readLink(hash: string): { shape: Shape; version: string } | undefined {
-  if (hash.length > MAX_LINK) return undefined;
-  const parts = new URLSearchParams(hash.replace(/^#/, ""));
-  const version = parts.get("v") ?? "";
-  const ring = decodeRing(parts.get("s") ?? "");
-  if (ring) return { shape: { ring }, version };
-  const found = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(\d+(?:\.\d+)?)(miles|km)$/.exec(parts.get("c") ?? "");
+function decodeCircle(text: string): Circle | undefined {
+  const found = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(\d+(?:\.\d+)?)(miles|km)$/.exec(text);
   if (!found) return undefined;
   const [lng, lat, radius] = found.slice(1, 4).map(Number) as [number, number, number];
   const circle: Circle = { center: [lng, lat], radius, unit: found[4] as Circle["unit"] };
   if (Math.abs(lng) > 180 || Math.abs(lat) > 85 || radius < MIN_RADIUS || !circleOutline(circle)) return undefined;
-  return { shape: { circle }, version };
+  return circle;
+}
+
+/** Tidy a name someone typed or sent. It is only ever shown as plain text. */
+export function tidyName(text: string): string | undefined {
+  const plain = text.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
+  return [...plain].slice(0, MAX_NAME).join("").trim() || undefined;
+}
+
+/** Read a link's shapes, their names and the data version, or nothing if any shape is damaged. */
+export function readLink(
+  hash: string,
+): { shapes: Shape[]; names: (string | undefined)[]; version: string } | undefined {
+  if (hash.length > MAX_LINK) return undefined;
+  const parts = new URLSearchParams(hash.replace(/^#/, ""));
+  const shapes: Shape[] = [];
+  const names: (string | undefined)[] = [];
+  for (const [name, text] of parts) {
+    if (name === "n" && shapes.length) names[shapes.length - 1] = tidyName(text);
+    if (name !== "s" && name !== "c") continue;
+    const ring = name === "s" ? decodeRing(text) : undefined;
+    const circle = name === "c" ? decodeCircle(text) : undefined;
+    if (shapes.length === MAX_SHAPES) return undefined;
+    if (ring) shapes.push({ ring });
+    else if (circle) shapes.push({ circle });
+    else return undefined;
+    names.push(undefined);
+  }
+  return shapes.length ? { shapes, names, version: parts.get("v") ?? "" } : undefined;
 }

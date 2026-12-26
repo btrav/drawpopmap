@@ -13,12 +13,20 @@
     <section id="panel">
       <div id="result" hidden>
         <p id="headline"></p>
+        <ul id="areas" hidden></ul>
         <p id="comparison"></p>
         <p id="brief"></p>
         <p id="note"></p>
-        <button id="retry" type="button" hidden>Try again</button>
-        <div id="sharing" hidden>
+        <form id="name-form" hidden>
+          <input id="name" type="text" aria-label="Name" maxlength="30" autocomplete="off" />
+          <button type="submit">Save</button>
+        </form>
+        <div id="actions">
+          <button id="retry" type="button">Try again</button>
           <button id="share" type="button">Share</button>
+          <button id="compare" type="button">Compare</button>
+          <button id="rename" type="button">Rename</button>
+          <button id="remove" type="button">Remove</button>
           <button id="more" type="button" aria-expanded="false" aria-controls="detail">Details</button>
           <span id="shared"></span>
         </div>
@@ -39,6 +47,7 @@
       <div id="buttons">
         <button id="draw" type="button" hidden>Draw a shape</button>
         <button id="circle" type="button" hidden>Circle</button>
+        <button id="switch" type="button" hidden></button>
         <button id="clear" type="button" hidden>Clear</button>
       </div>
     </section>
