@@ -44,7 +44,7 @@ npm run trial 08                # compares the browser counter with those
 
 ### The rest of the world
 
-Not on the site yet. `python pipeline/world.py` downloads the [GHS-POP](https://registry.opendata.aws/ghs-pop/) world population grid for 2020 (6 GB) and packs it into `public/data/world/` in about 5 minutes. It leaves out the 50 states and DC, along the Census Bureau's own outline, so shapes across the border count each side once. It checks that every other country keeps its total. `npm run audit:world` then reads every tile back.
+Not on the site yet. `python pipeline/world.py` downloads the [GHS-POP](https://registry.opendata.aws/ghs-pop/) world population grid for 2020 (6 GB) and packs it into `public/data/world/` in about 5 minutes. It leaves out the 50 states and DC, along the Census Bureau's own outline, so shapes across the border count each side once. It checks that every other country keeps its total. `npm run audit:world` then reads every tile back. To see the result on the map, start the site with `VITE_WORLD=1 npm run dev`.
 
 These are estimates, made by spreading census totals over buildings seen by satellite. They are much less exact than US block counts, above all for small areas.
 

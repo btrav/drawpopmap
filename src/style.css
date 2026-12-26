@@ -58,6 +58,8 @@ body {
 }
 
 #detail {
+  display: grid;
+  gap: 0.375rem;
   line-height: 1.4;
 }
 
