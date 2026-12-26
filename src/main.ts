@@ -7,11 +7,12 @@ import { circleOutline, type Circle, type Point, type Unit } from "./circle";
 import { BASE_STYLE_URL, DATA_SET, DATA_URL, EARLY_TILES, KEPT_TILES, MAX_TILES, WORLD_URL } from "./config";
 import { signedArea } from "./count/area";
 import { TileCache } from "./count/cache";
-import { countAnywhere, GRID_SIZE, peopledTiles, toGrid, type Grid } from "./count/count";
+import { countAnywhere, GRID_SIZE, peopledTiles, ringPerWorld, toGrid, type Count, type Grid } from "./count/count";
 import { openDataAt } from "./count/data";
 import { countWorld, openWorldAt, type World } from "./count/world";
 import { drawCircle, drawOnce, LINE } from "./draw";
 import { readLink, tidyCircle, tidyRing, writeLink, type Shape } from "./link";
+import { nearUS, regionOf } from "./region";
 import { describe, hasEstimate } from "./result";
 
 // Without this, the production build leaves out the file that MapLibre loads tiles with.
@@ -79,15 +80,21 @@ function loadData(): Promise<Data> {
   return dataRequest;
 }
 
-let worldRequest: Promise<World> | undefined;
+const NOBODY: Count = { population: 0, low: 0, high: 0, tilesLoaded: 0, tilesApproximated: 0 };
+
+interface WorldData extends World {
+  tiles: TileCache;
+}
+let worldData: WorldData | undefined;
+let worldRequest: Promise<WorldData> | undefined;
 
 /** The world grid, or nothing while it is switched off. */
-function loadWorld(): Promise<World> | undefined {
+function loadWorld(): Promise<WorldData> | undefined {
   if (!WORLD_URL) return undefined;
   worldRequest ??= openWorldAt(new URL(WORLD_URL, location.href))
     .then((world) => {
       const tiles = new TileCache(world.loadTile, KEPT_TILES);
-      return { ...world, loadTile: (x: number, y: number) => tiles.get(x, y) };
+      return (worldData = { ...world, tiles, loadTile: (x: number, y: number) => tiles.get(x, y) });
     })
     .catch((error: unknown) => {
       worldRequest = undefined; // Let the next shape try again.
@@ -103,14 +110,23 @@ function loadWorld(): Promise<World> | undefined {
 function loadEarly(): (line: Point[]) => void {
   let started = 0;
   return (line) => {
-    if (!data) return; // Without the totals, we don't know which tiles have people.
-    const { grid, tiles } = data;
-    const newest = line.slice(-2).flatMap(([lng, lat]) => toGrid(lng, lat));
-    for (const [x, y] of peopledTiles(newest, grid)) {
-      if (started >= EARLY_TILES) return;
-      if (tiles.has(x, y)) continue;
-      started++;
-      tiles.get(x, y).catch(() => {}); // Counting asks again, and reports a failure.
+    const load = (part: number[], grid: Grid, tiles: TileCache) => {
+      for (const [x, y] of peopledTiles(part, grid)) {
+        if (started >= EARLY_TILES) return;
+        if (tiles.has(x, y)) continue;
+        started++;
+        tiles.get(x, y).catch(() => {}); // Counting asks again, and reports a failure.
+      }
+    };
+    // Without the totals, we don't know which tiles have people.
+    for (const part of ringPerWorld(line.slice(-2).flatMap(([lng, lat]) => toGrid(lng, lat)))) {
+      if (data) load(part, data.grid, data.tiles);
+      if (!worldData) continue;
+      const { gridsFor, tiles } = worldData;
+      gridsFor(part).then(
+        (grids) => grids.forEach((grid) => load(part, grid, tiles)),
+        () => {},
+      );
     }
   };
 }
@@ -135,12 +151,17 @@ const setLink = (link: string) => history.replaceState(null, "", location.pathna
 
 function start(): void {
   const linked = readLink(location.hash);
+  const region = WORLD_URL ? regionOf(Intl.DateTimeFormat().resolvedOptions().timeZone) : undefined;
+  if (region) unitSelect.value = region.unit;
+  if (WORLD_URL) find("#map").ariaLabel = "World map";
   const map = new Map({
     container: "map",
     style: BASE_STYLE_URL,
     ...(linked
       ? { bounds: edges(outlineOf(linked.shape)!), fitBoundsOptions: { padding: shapePadding(), maxZoom: 17 } }
-      : { bounds, fitBoundsOptions: { padding: 24 } }),
+      : region?.center
+        ? { center: region.center, zoom: 4 }
+        : { bounds, fitBoundsOptions: { padding: 24 } }),
   });
   map.addControl(new NavigationControl({ showCompass: false }));
 
@@ -209,17 +230,21 @@ function start(): void {
     const mine = ++latest;
     show("Counting…");
     try {
-      const [{ version: usVersion, grid, tiles }, world] = await Promise.all([loadData(), loadWorld()]);
-      const loadTile = (x: number, y: number) => tiles.get(x, y);
+      // Most of the world needs nothing from the US data, so don't download it there.
+      const [usData, world] = await Promise.all([
+        !WORLD_URL || nearUS(edges(outline)) ? loadData() : undefined,
+        loadWorld(),
+      ]);
       const ring = outline.flatMap(([lng, lat]) => toGrid(lng, lat));
       const [us, elsewhere] = await Promise.all([
-        countAnywhere(ring, grid, loadTile, MAX_TILES),
+        usData ? countAnywhere(ring, usData.grid, (x, y) => usData.tiles.get(x, y), MAX_TILES) : NOBODY,
         world && countWorld(ring, world, MAX_TILES),
       ]);
       if (mine !== latest) return;
       const outside = outline.some(([x, y]) => x < west || x > east || y < south || y > north);
       // A US-only number doesn't change when the world's data does, so its link shouldn't either.
-      const version = world && hasEstimate(elsewhere?.population) ? `${usVersion}-${world.version}` : usVersion;
+      const worldVersion = !usData || hasEstimate(elsewhere?.population) ? world?.version : undefined;
+      const version = [usData?.version, worldVersion].filter(Boolean).join("-");
       const { title, lines } = describe(us, elsewhere?.population, intro);
       show(
         title,
@@ -301,7 +326,10 @@ function start(): void {
     setDrawing(true);
     show(title, text);
     // Start early; a failure is reported when counting.
-    void loadData().catch(() => {});
+    const view = map.getBounds();
+    if (!WORLD_URL || nearUS([view.getWest(), view.getSouth(), view.getEast(), view.getNorth()])) {
+      void loadData().catch(() => {});
+    }
     void loadWorld()?.catch(() => {});
   };
 
