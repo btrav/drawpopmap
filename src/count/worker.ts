@@ -1,7 +1,7 @@
 /**
  * Counts people in the background, so that a busy map can't hold it up. client.ts talks to it.
  */
-import { EARLY_TILES, KEPT_TILES, MAX_TILES } from "../config";
+import { EARLY_TILES, KEPT_TILES, MAX_US_TILES, MAX_WORLD_TILES } from "../config";
 import { hasEstimate, type Counts } from "../result";
 import { TileCache } from "./cache";
 import { countAnywhere, peopledTiles, ringPerWorld, type Count } from "./count";
@@ -51,8 +51,8 @@ let world: ReturnType<typeof opener> | undefined;
 async function count({ ring, nearUS }: Place): Promise<Counts> {
   // Most of the world needs nothing from the US data, so don't download it there.
   const [usCount, elsewhere] = await Promise.all([
-    nearUS || !world ? us.open().then(async (data) => ({ ...(await countAnywhere(ring, data, MAX_TILES)), version: data.version })) : undefined,
-    world?.open().then(async (data) => ({ ...(await countWorld(ring, data, MAX_TILES)), version: data.version })),
+    nearUS || !world ? us.open().then(async (data) => ({ ...(await countAnywhere(ring, data, MAX_US_TILES)), version: data.version })) : undefined,
+    world?.open().then(async (data) => ({ ...(await countWorld(ring, data, MAX_WORLD_TILES)), version: data.version })),
   ]);
   const { version, ...found } = usCount ?? { ...NOBODY, version: undefined };
   // A US-only number doesn't change when the world's data does, so its link shouldn't either.

@@ -1,6 +1,5 @@
-import { VectorTile } from "@mapbox/vector-tile";
-import { PbfReader } from "pbf";
 import { clipToSquare, contains, sharedArea, signedArea, type Ring } from "./area";
+import { readBlocks } from "./blocks";
 
 /** Data is stored on a grid this many units wide around the whole world (Web Mercator). */
 export const GRID_SIZE = 2 ** 24;
@@ -161,14 +160,20 @@ export function peopledTiles(line: Ring, grid: Grid): [x: number, y: number][] {
     .map((key) => [key % across, Math.floor(key / across)]);
 }
 
-/** The part of a ring inside a tile, measured from the tile's top left. */
-export function ringInTile(ring: Ring, x: number, y: number, size: number): number[] {
-  const clipped = clipToSquare(ring, x * size, y * size, size);
-  for (let i = 0; i < clipped.length; i += 2) {
-    clipped[i]! -= x * size;
-    clipped[i + 1]! -= y * size;
+/** The part of a ring inside a tile, and `margin` around it, measured from the tile's top left. */
+export function ringInTile(ring: Ring, x: number, y: number, size: number, margin = 0): number[] {
+  return clipToSquare(ring, x * size - margin, y * size - margin, size + 2 * margin).map(
+    (value, i) => value - (i % 2 ? y : x) * size,
+  );
+}
+
+/** The edges of a ring as [ax, ay, bx, by, ...]. */
+export function edgesOf(ring: Ring): number[] {
+  const edges: number[] = [];
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    edges.push(ring[j]!, ring[j + 1]!, ring[i]!, ring[i + 1]!);
   }
-  return clipped;
+  return edges;
 }
 
 /** Busiest first. Ties go by position, so the same shape always loads the same tiles. */
@@ -194,7 +199,6 @@ export async function countInside(
   maxTiles = Infinity,
 ): Promise<Count> {
   const size = GRID_SIZE / 2 ** ZOOM;
-  const direction = Math.sign(signedArea(ring));
   const cutTiles = tiles.cut.sort(byPeople);
   let population = tiles.inside;
   let below = 0;
@@ -211,41 +215,31 @@ export async function countInside(
 
   const detailed = cutTiles.slice(0, maxTiles);
   await Promise.all(
-    detailed.map(async ({ x, y, edges }) => {
+    detailed.map(async ({ x, y }) => {
       const data = await loadTile(x, y);
       if (!data) throw new Error(`Tile ${x}/${y} is missing`);
-      const layer = new VectorTile(new PbfReader(new Uint8Array(data))).layers["blocks"]!;
-      const lasso = ringInTile(ring, x, y, size);
-      for (let i = 0; i < layer.length; i++) {
-        const block = layer.feature(i);
-        const share = block.properties["s"] as number | undefined;
-        const total = block.properties["p"] as number;
-        const people = total * (share ?? 1);
-        const [left, top, right, bottom] = block.bbox!();
-        const near = lineTouchesBox(edges, left! + x * size, top! + y * size, right! + x * size, bottom! + y * size);
-        const rings = near ? block.loadGeometry().map((r) => r.slice(0, -1).flatMap((p) => [p.x, p.y])) : [];
+      // Simplified blocks can stick out of the tile, so keep the ring for a tile's width around it.
+      const lasso = ringInTile(ring, x, y, size, size);
+      const edges = edgesOf(lasso);
+      for (const { population: total, share, id, rings, area, left, top, right, bottom } of readBlocks(data)) {
+        const people = total * share;
         let part = 0;
-        if (near) {
-          let whole = 0;
+        if (lineTouchesBox(edges, left, top, right, bottom)) {
           let shared = 0;
-          for (const r of rings) {
-            whole += signedArea(r);
-            shared += sharedArea(lasso, r);
-          }
-          part = Math.min(1, Math.max(0, (direction * shared) / whole));
-        } else if (contains(lasso, (left! + right!) / 2, (top! + bottom!) / 2)) {
+          for (const r of rings) shared += sharedArea(lasso, r);
+          part = Math.min(1, Math.abs(shared / area));
+        } else if (contains(lasso, (left + right) / 2, (top + bottom) / 2)) {
           part = 1;
         }
         const inside = people * part;
         const cut = part > 1e-9 && part < 1 - 1e-9;
         population += inside;
-        if (share === undefined) {
+        if (id === undefined) {
           if (cut) {
             below += inside;
             above += people - inside;
           }
         } else {
-          const id = block.id!;
           const b = splitBlocks.get(id) ?? { population: total, known: 0, inside: 0, cut: false };
           b.known += people;
           b.inside += inside;

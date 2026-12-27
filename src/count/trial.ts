@@ -18,7 +18,7 @@ interface Truth {
 const truth: Truth[] = JSON.parse(await readFile(`data/out/${name}_truth.json`, "utf8"));
 const pct = (v: number[], q: number) => [...v].sort((a, b) => a - b)[Math.min(v.length - 1, Math.floor(q * v.length))]!;
 
-for (const maxTiles of [Infinity, 100, 50]) {
+for (const maxTiles of [Infinity, 300, 100]) {
   const rows = [];
   for (const t of truth) {
     read.bytes = 0;

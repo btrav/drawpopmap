@@ -1,7 +1,6 @@
 /** Read every finished tile the way the browser does and check the people in it. Run: npm run audit 08 */
-import { VectorTile } from "@mapbox/vector-tile";
-import { PbfReader } from "pbf";
 import { tileIdToZxy } from "pmtiles";
+import { readBlocks } from "./blocks";
 import { ZOOM } from "./count";
 import { everyTile, openLocal } from "./local";
 
@@ -17,21 +16,18 @@ let wrongTiles = 0;
 for await (const [id, data] of everyTile(name)) {
   const [, x, y] = tileIdToZxy(id);
   const people = totals.get(y * 2 ** ZOOM + x) ?? NaN;
-  const layer = new VectorTile(new PbfReader(data)).layers["blocks"]!;
   let sum = 0;
-  for (let j = 0; j < layer.length; j++) {
-    const { id: block, properties } = layer.feature(j);
-    const share = properties["s"] as number | undefined;
-    sum += (properties["p"] as number) * (share ?? 1);
-    if (share === undefined) whole++;
-    else splitShares.set(block!, (splitShares.get(block!) ?? 0) + share);
+  for (const { population, share, id: block } of readBlocks(data)) {
+    sum += population * share;
+    if (block === undefined) whole++;
+    else splitShares.set(block, (splitShares.get(block) ?? 0) + share);
   }
   if (!(Math.abs(sum - people) <= 0.01)) wrongTiles++;
   population += sum;
   listed += people;
   stored++;
 }
-const incomplete = [...splitShares.values()].filter((s) => Math.abs(s - 1) > 1e-5).length;
+const incomplete = [...splitShares.values()].filter((s) => Math.abs(s - 1) > 1e-9).length;
 console.log(
   `${totals.size} tiles listed, ${stored} stored, ${wrongTiles} that differ from their total\n` +
     `${whole + splitShares.size} blocks, ${splitShares.size} of them split, ${incomplete} with a piece missing or repeated\n` +

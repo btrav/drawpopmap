@@ -35,11 +35,14 @@ export const DATA_URL = dataUrl(DATA_SET.folder);
 export const WORLD_URL =
   import.meta.env.PROD || import.meta.env["VITE_WORLD"] ? dataUrl("world") : undefined;
 
-/** Most tiles to load for one shape. Keeps the error under 0.03% in the Colorado trial. */
-export const MAX_TILES = 100;
+/** Most tiles of US blocks to load for one shape. Enough for nearly any shape under 500 km wide. */
+export const MAX_US_TILES = 300;
+
+/** Most tiles of the world grid to load for one shape. They are bigger. */
+export const MAX_WORLD_TILES = 100;
 
 /** Most tiles to start loading while a line is still being drawn. Some may turn out unneeded. */
 export const EARLY_TILES = 50;
 
 /** Tiles to keep in memory, enough for a few shapes in the same place. */
-export const KEPT_TILES = 300;
+export const KEPT_TILES = 600;

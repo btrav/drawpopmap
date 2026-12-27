@@ -11,9 +11,9 @@ change without working through the blocks again. Writes to public/data/<us or st
 
 Hashes depend on what is in the files, so browsers can keep a file forever.
 
-A tile on a state border holds blocks from every state it touches. Each block in a tile has
-its population (p). A piece of a split block also has its share of the block's land (s) and
-the block's id, so that the pieces can be matched up again.
+A tile on a state border holds blocks from every state it touches. A block on the border of two
+tiles is split, and each piece has its share of the block's land and a number for the block, so
+that the pieces can be matched up again. See outlines.py for what is in a tile.
 """
 
 import argparse
@@ -21,7 +21,6 @@ import base64
 import gzip
 import hashlib
 import json
-import math
 import shutil
 import time
 import zlib
@@ -30,9 +29,10 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from pmtiles.tile import zxy_to_tileid
 
-from common import LEAF, SITE_DATA, TILE_SIZE, expand, official_counts, saved_folder
+from common import LEAF, SITE_DATA, expand, official_counts, saved_folder
+from outlines import SHARES, encode_tile, whole_shares
 
-PACK = 48_000  # Put about this many bytes of tiles in a file. Smaller files mean smaller downloads.
+PACK = 6_200  # Put about this many bytes of tiles in a file. Smaller files mean smaller downloads.
 MAX_FILES = 19_990  # Cloudflare's free plan serves up to 20,000 files.
 REGION_ZOOM = 6  # Totals come in a file for each tile of this zoom.
 HASH = 10  # Letters of a file's SHA-256 to put in its name.
@@ -64,31 +64,6 @@ def varint(n):
         n >>= 7
     out.append(n)
     return bytes(out)
-
-
-def field(number, payload):
-    return varint(number << 3 | 2) + varint(len(payload)) + payload
-
-
-def encode_tile(features, extent):
-    """features: (geometry bytes, population, share or None, block id)."""
-    values, body = {}, bytearray()
-
-    def value(encoded):
-        return varint(values.setdefault(encoded, len(values)))
-
-    for geometry, pop, share, block_id in features:
-        tags = varint(0) + value(varint(5 << 3) + varint(pop))
-        feature = b""
-        if share is not None:
-            tags += varint(1) + value(varint(2 << 3 | 5) + np.float32(share).tobytes())
-            feature = varint(1 << 3) + varint(block_id)
-        feature += field(2, tags) + varint(3 << 3) + varint(3) + field(4, geometry)
-        body += field(2, feature)
-    layer = field(1, b"blocks") + bytes(body) + field(3, b"p") + field(3, b"s")
-    layer += b"".join(field(4, v) for v in values)
-    layer += varint(5 << 3) + varint(extent) + varint(15 << 3) + varint(2)
-    return gzip.compress(field(3, layer), 9, mtime=0)
 
 
 def write_totals(folder, tx, ty, people, unit=1000):
@@ -135,6 +110,16 @@ def load_pieces(states):
     return np.concatenate(saved), np.repeat(np.arange(len(states)), [len(p) for p in saved])
 
 
+def load_all(states):
+    """The pieces with their states, their shares in 65535ths, and a number for each split block."""
+    pieces, state = load_pieces(states)
+    shares = whole_shares(pieces["share"], pieces["block"])
+    numbers = np.zeros(len(pieces), np.int64)
+    split = shares < SHARES
+    numbers[split] = np.unique(pieces["block"][split], return_inverse=True)[1]
+    return pieces, state, shares, numbers
+
+
 def group_tiles(pieces):
     """The tiles as (x, y, PMTiles id) in id order, and the position of each piece's tile."""
     keys, tile = np.unique(pieces["y"].astype(np.int64) << LEAF | pieces["x"], return_inverse=True)
@@ -146,10 +131,10 @@ def group_tiles(pieces):
     return tx[order], ty[order], ids[order], rank[tile]
 
 
-def check_official(pieces, states):
+def check_official(pieces, shares, states):
     """Every county, state and the whole must match the official counts."""
     official = official_counts()
-    people = pieces["population"] * pieces["share"]
+    people = pieces["population"] * shares
     county = pieces["block"] // 10**10
     got = {f"{c:05}": n for c, n in enumerate(np.bincount(county, people)) if n}
     want = {c: n for c, n in official.items() if len(c) == 5 and c[:2] in states and n}
@@ -166,8 +151,8 @@ def bytes_in_planes(numbers):
     return np.asarray(numbers, "<u4").view(np.uint8).reshape(-1, 4).T.tobytes()
 
 
-def write_packs(folder, ids, tiles):
-    """Write gzipped tiles, given in id order, in files of neighbors named after their first id.
+def write_packs(folder, ids, tiles, size):
+    """Write gzipped tiles, given in id order, in files of about `size` bytes, named after their first id.
 
     A file is gzipped as a whole. Inside are the number of tiles n, n gaps between tile ids
     (starting from the file's name), n sizes, then the tiles themselves.
@@ -187,7 +172,7 @@ def write_packs(folder, ids, tiles):
 
     filled = 0
     for tile_id, tile in zip(ids.tolist(), tiles):
-        if waiting and filled + len(tile) > PACK:
+        if waiting and filled + len(tile) > size:
             save()
             filled = 0
         waiting.append((tile_id, gzip.decompress(tile)))
@@ -229,7 +214,7 @@ def finish(folder, written, regions):
 
 def write_tiles(states, folder, first, last):
     """Write the tiles with ids from first to last. See write_packs."""
-    pieces, state = load_pieces(states)
+    pieces, state, shares, numbers = load_all(states)
     tx, ty, ids, tile = group_tiles(pieces)
     order = np.argsort(tile, kind="stable")  # Keeps the order of blocks within a tile.
     ends = np.cumsum(np.bincount(tile))
@@ -238,26 +223,28 @@ def write_tiles(states, folder, first, last):
 
     def encoded():
         for t in mine:
-            features = []
-            for i in order[ends[t - 1] if t else 0 : ends[t]]:
-                _, _, block, people, share, start, size = pieces[i].item()
-                shape = shapes[state[i]][start : start + size].tobytes()
-                features.append((shape, people, None if share == 1 else share, block))
-            yield encode_tile(features, TILE_SIZE)
+            i = order[ends[t - 1] if t else 0 : ends[t]]
+            sizes = pieces["size"][i].astype(np.int64)
+            data = np.concatenate(
+                [shapes[state[k]][at : at + size] for k, at, size in zip(i, pieces["start"][i], sizes)]
+            )
+            people = pieces["population"][i].astype(np.int64)
+            tile_data = encode_tile(data, np.cumsum(sizes) - sizes, sizes, people, shares[i], numbers[i])
+            yield gzip.compress(tile_data.tobytes(), 9, mtime=0)
 
-    return write_packs(folder / "tiles", ids[mine], encoded())
+    return write_packs(folder / "tiles", ids[mine], encoded(), PACK)
 
 
 def package(states, name):
     start = time.time()
-    pieces, state = load_pieces(states)
-    check_official(pieces, states)
+    pieces, state, shares, _ = load_all(states)
+    check_official(pieces, shares / SHARES, states)
     folder = SITE_DATA / name
     shutil.rmtree(folder, ignore_errors=True)
     (folder / "tiles").mkdir(parents=True)
 
     tx, ty, ids, tile = group_tiles(pieces)
-    people = np.bincount(tile, pieces["population"] * pieces["share"])
+    people = np.bincount(tile, pieces["population"] * shares / SHARES)
     regions = write_totals(folder, tx, ty, people)
 
     # Share the work out by the size of the shapes.

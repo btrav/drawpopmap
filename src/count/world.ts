@@ -1,6 +1,6 @@
-import { clipToSquare, contains, sharedArea, signedArea, type Ring } from "./area";
+import { contains, sharedArea, signedArea, type Ring } from "./area";
 import { readCells } from "./cells";
-import { byPeople, GRID_SIZE, lineTouchesBox, ringInTile, ringPerWorld, ZOOM, type CutTile, type LoadTile } from "./count";
+import { byPeople, edgesOf, GRID_SIZE, lineTouchesBox, ringInTile, ringPerWorld, ZOOM, type CutTile, type LoadTile } from "./count";
 import type { Data } from "./data";
 
 export interface WorldCount {
@@ -43,13 +43,8 @@ async function countTile(ring: Ring, { x, y }: CutTile, size: number, loadTile: 
   if (!data) throw new Error(`World tile ${x}/${y} is missing`);
   const { people, corners } = readCells(data, x, y, ZOOM);
   // Squares can stick out of the tile, so keep the ring for a tile's width around it too.
-  const lasso = clipToSquare(ring, (x - 1) * size, (y - 1) * size, 3 * size).map(
-    (value, i) => value - (i % 2 ? y : x) * size,
-  );
-  const edges: number[] = [];
-  for (let i = 0, j = lasso.length - 2; i < lasso.length; j = i, i += 2) {
-    edges.push(lasso[j]!, lasso[j + 1]!, lasso[i]!, lasso[i + 1]!);
-  }
+  const lasso = ringInTile(ring, x, y, size, size);
+  const edges = edgesOf(lasso);
   let population = 0;
   for (let i = 0; i < people.length; i++) {
     const square = corners.subarray(i * 8, i * 8 + 8);
