@@ -180,10 +180,11 @@ const DOT_REACH = 14;
 const TAP_REACH = 12;
 /** How wide the line of a state or country is. A thick one would fill in fjords. */
 const PLACE_WIDTH = 1.5;
-/** From here in, a tap offers the state before the country. */
-const STATE_ZOOM = 2.5;
+/** From here in, a tap offers the state or region before the country, if it is at least so many pixels wide. */
+const [STATE_ZOOM, STATE_WIDTH] = [2.5, 12];
 /** Names that sound wrong without "the" before them. */
-const NEEDS_THE = /^(United|Netherlands|Philippines|Bahamas|Maldives|Central African|Czech Rep|Democratic|Dominican Rep|Republic|UN |Isle of)|Islands$/;
+const NEEDS_THE =
+  /^(United|Netherlands|Philippines|Bahamas|Maldives|Central African|Czech Rep|Democratic|Dominican Rep|Republic|UN |Isle of|State of|Basque|Azores|West Bank|Free State)|(Islands|Archipelago|Highlands|Peninsula|Territory|Territories|District|Districts|Community|Plain|Region|Dependencies|Cape|Oblast)(,|$)/;
 /** A finger that rests for this many milliseconds has slowed down. */
 const SLOW = 80;
 
@@ -770,7 +771,8 @@ function openMap(): void {
       const places = await placesAt(at, (TAP_REACH * 360) / (512 * 2 ** map.getZoom()));
       if (mine !== tapped) return; // They tapped somewhere else.
       // From far away, people mean the country.
-      offer(at, map.getZoom() < STATE_ZOOM ? places.reverse() : places);
+      const wide = (Math.sqrt(places[0]?.km2 ?? 0) / (40_075 * Math.cos((at[1] * Math.PI) / 180))) * 512 * 2 ** map.getZoom();
+      offer(at, map.getZoom() < STATE_ZOOM || wide < STATE_WIDTH ? places.reverse() : places);
     } catch (error) {
       console.error(error); // They can still draw.
     }

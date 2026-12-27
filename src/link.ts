@@ -168,7 +168,7 @@ export function tidyName(text: string): string | undefined {
 }
 
 /** The code of a place. See pick.ts. */
-const PLACE = /^[A-Z]{2,3}(-[A-Z0-9]{1,3})?$/;
+const PLACE = /^[A-Z]{2,3}(-[A-Z0-9]{1,40})?$/;
 
 /** What the same data was called in older links. */
 const RENAMED: Record<string, string> = {
