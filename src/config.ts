@@ -17,23 +17,21 @@ const COLORADO: DataSet = {
 /** The 50 states, DC and Puerto Rico. Opens on the lower 48. */
 const COUNTRY: DataSet = { folder: "us", bounds: [-125, 24.4, -66.9, 49.4] };
 
-/** `npm run dev` uses Colorado, which is quick to build. The real site uses the whole country. */
-export const DATA_SET = import.meta.env.PROD ? COUNTRY : COLORADO;
+/**
+ * `npm run dev` reads the live site's data, so there is nothing to build first. To see your own,
+ * set VITE_DATA to 08 for Colorado, or to all for the US and the rest of the world.
+ */
+const own: string | undefined = import.meta.env.PROD ? undefined : import.meta.env["VITE_DATA"];
+export const DATA_SET = own === "08" ? COLORADO : COUNTRY;
 
 /** The real site's files are on Cloudflare, because they are too big for GitHub Pages. See worker/. */
 const dataUrl = (folder: string) =>
-  import.meta.env.PROD
-    ? `https://drawpopmap-${folder}.benjamintravis.com/`
-    : `${import.meta.env.BASE_URL}data/${folder}/`;
+  own ? `${import.meta.env.BASE_URL}data/${folder}/` : `https://drawpopmap-${folder}.benjamintravis.com/`;
 
 export const DATA_URL = dataUrl(DATA_SET.folder);
 
-/**
- * Estimates for the rest of the world. `npm run dev` leaves them out, because they take a big
- * download to build. To include them, run pipeline/world.py, then start with VITE_WORLD=1.
- */
-export const WORLD_URL =
-  import.meta.env.PROD || import.meta.env["VITE_WORLD"] ? dataUrl("world") : undefined;
+/** Estimates for the rest of the world. */
+export const WORLD_URL = own === "08" ? undefined : dataUrl("world");
 
 /** Most tiles of US blocks to load for one shape. Enough for nearly any shape under 500 km wide. */
 export const MAX_US_TILES = 300;
