@@ -1,4 +1,5 @@
 import { overlap } from "./overlap";
+import { isWithin } from "./pick";
 
 /** One color for each area that can be compared. All are readable as text on white. */
 export const COLORS = ["#c2185b", "#1565c0", "#a84300", "#00695c"];
@@ -12,6 +13,8 @@ export interface Area {
   isEstimate: boolean;
   /** The outline in grid units. */
   ring: number[];
+  /** Its code, if it is a state or country. */
+  place?: string | undefined;
 }
 
 /** Estimates of fewer people than this are too weak to divide by. */
@@ -37,7 +40,7 @@ export function overlapNote(areas: Area[]): string | undefined {
   const pairs = areas.flatMap((a, i) =>
     areas
       .slice(i + 1)
-      .filter((b) => overlap(a.ring, b.ring))
+      .filter((b) => (a.place && b.place ? isWithin(a.place, b.place) : overlap(a.ring, b.ring)))
       .map((b) => [a, b] as const),
   );
   if (!pairs.length) return undefined;

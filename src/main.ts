@@ -1,4 +1,4 @@
-import type { Feature } from "geojson";
+import type { Feature, MultiPolygon } from "geojson";
 import { Map, NavigationControl, Popup, setWorkerUrl, type ExpressionSpecification, type GeoJSONSource } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { COLORS, overlapNote, sideBySide } from "./areas";
@@ -12,16 +12,17 @@ import { signedArea } from "./count/area";
 import { GRID_SIZE, isWiderThanWorld, toGrid, toOutline } from "./count/count";
 import type { Dots } from "./count/dots";
 import { COUNTED, EXAMPLES, FIRST_EXAMPLES, type Example } from "./examples";
-import { areaInWords, describeArea } from "./ground";
+import { areaInWords, areaOf, describeArea } from "./ground";
 import { makePicture } from "./picture";
 import { searchBox } from "./search-box";
 import { drawLine, drawMoving, drawSized, growCircle, LINE_WIDTH } from "./draw";
 import { createHandle } from "./handle";
 import { MAX_SHAPES, readLink, tidyName, tidyRing, tidySized, writeLink } from "./link";
 import { addPoints, moveOutline } from "./move";
-import { regionOf } from "./region";
-import { describe, describeDot, hasEstimate, type Counts, type Result } from "./result";
-import { centerOf, outlineOf, sizeOf, withCenter, type Shape, type Sized } from "./shape";
+import { getPlace, loadPlace, loadShapes, placesAt, preparePlaces, type Place } from "./pick";
+import { nearUS, regionOf } from "./region";
+import { describe, describeDot, describePlace, hasEstimate, type Counts, type Result } from "./result";
+import { centerOf, frameOf, isSized, outlineOf, sizeOf, withCenter, type Shape, type Sized } from "./shape";
 import { areaColor, areaVariable, colorsOf, haloColor, isDark, recolor, themeButton, themed } from "./theme";
 
 // Without this, the production build leaves out the file that MapLibre loads tiles with.
@@ -84,7 +85,7 @@ interface Message {
 
 const INTRO: Message = {
   title: "How many people live there?",
-  brief: "Draw around any place on Earth to find out.",
+  brief: "Draw around any place on Earth, or tap a state or country.",
 };
 
 /** Remember that someone has seen the introduction, so it doesn't greet them every time. */
@@ -156,7 +157,13 @@ function showSize(tool: "circle" | "box" | undefined, shape?: Sized): void {
 }
 
 /** Which tool made a shape. */
-const toolOf = (shape: Shape) => ("ring" in shape ? "line" : "circle" in shape ? "circle" : "box");
+const toolOf = (shape: Shape) => ("circle" in shape ? "circle" : "box" in shape ? "box" : "line");
+
+/** The corners to fit on the screen to show some shapes, or nothing if any of them has none. */
+function framesOf(shapes: Shape[]): Point[] | undefined {
+  const frames = shapes.map(frameOf);
+  return frames.every((frame) => !!frame) ? frames.flat() : undefined;
+}
 
 const { bounds, onlyCounts } = DATA_SET;
 const [west, south, east, north] = bounds;
@@ -169,6 +176,14 @@ const DOT_SIZE = 0.5;
 const DOT_RADIUS = [1, 14] as const;
 /** A tap this many pixels away from a dot still finds it. */
 const DOT_REACH = 14;
+/** A tap this many pixels away from a country still finds it. */
+const TAP_REACH = 12;
+/** How wide the line of a state or country is. A thick one would fill in fjords. */
+const PLACE_WIDTH = 1.5;
+/** From here in, a tap offers the state before the country. */
+const STATE_ZOOM = 2.5;
+/** Names that sound wrong without "the" before them. */
+const NEEDS_THE = /^(United|Netherlands|Philippines|Bahamas|Maldives|Central African|Czech Rep|Democratic|Dominican Rep|Republic|UN |Isle of)|Islands$/;
 /** A finger that rests for this many milliseconds has slowed down. */
 const SLOW = 80;
 
@@ -224,12 +239,13 @@ export function start(): void {
 
 function openMap(): void {
   const linked = readLink(location.hash);
+  const corners = linked && framesOf(linked.shapes);
   const region = WORLD_URL ? regionOf(Intl.DateTimeFormat().resolvedOptions().timeZone) : undefined;
   if (region) unitSelect.value = region.unit;
   const map = new Map({
     container: "map",
-    ...(linked
-      ? { bounds: edges(linked.shapes.flatMap((shape) => outlineOf(shape)!)), fitBoundsOptions: { padding: firstPadding(), maxZoom: 17 } }
+    ...(corners
+      ? { bounds: edges(corners), fitBoundsOptions: { padding: firstPadding(), maxZoom: 17 } }
       : region?.center
         ? { center: region.center, zoom: 4 }
         : { bounds, fitBoundsOptions: { padding: 24 } }),
@@ -272,6 +288,8 @@ function openMap(): void {
   interface Entry {
     shape: Shape;
     outline: Point[];
+    /** The state or country it is, if it was picked and not drawn. */
+    place?: Place | undefined;
     /** Which of the colors it has, and its number until it is given a name. */
     slot: number;
     /** Where it was before any moves, so that moving it often doesn't wear it down. */
@@ -301,21 +319,28 @@ function openMap(): void {
   /** Where the shape being drawn has its center, if it has a size. */
   let drawnCenter: (() => Point) | undefined;
 
-  const nameOf = ({ name, slot }: Entry) => name ?? `Area ${slot + 1}`;
+  const nameOf = ({ name, place, slot }: Entry) => name ?? place?.name ?? `Area ${slot + 1}`;
   /** The first color that no area has. */
   const freeSlot = () => COLORS.findIndex((_, slot) => !entries.some((entry) => entry.slot === slot));
 
-  const handleSpot = (shape: Shape, outline: Point[]) => ("ring" in shape ? middle(outline) : centerOf(shape));
+  const handleSpot = (shape: Shape, outline: Point[]) =>
+    isSized(shape) ? centerOf(shape) : middle("place" in shape ? getPlace(shape.place)!.main : outline);
+  const frameFor = ({ shape }: Entry) => frameOf(shape)!;
+
+  const drawn = ({ parts }: Place): MultiPolygon => ({
+    type: "MultiPolygon",
+    coordinates: parts.map((rings) => rings.map((ring) => [...ring, ring[0]!])),
+  });
 
   /** Put the areas on the map, with their names if there are several. */
   const drawAreas = () => {
     const features = entries.filter((entry) => entry !== held).flatMap((entry): Feature[] => {
-      const properties = { color: areaColor(entry.slot), name: nameOf(entry), chosen: entry === chosen };
-      const { outline } = entry;
+      const properties = { width: entry.place ? PLACE_WIDTH : LINE_WIDTH, color: areaColor(entry.slot), name: nameOf(entry), chosen: entry === chosen && !entry.place };
+      const { outline, place } = entry;
       const area: Feature = {
         type: "Feature",
         properties,
-        geometry: { type: "Polygon", coordinates: [[...outline, outline[0]!]] },
+        geometry: place ? drawn(place) : { type: "Polygon", coordinates: [[...outline, outline[0]!]] },
       };
       const label: Feature = {
         type: "Feature",
@@ -389,9 +414,9 @@ function openMap(): void {
 
   /** Show where the people in an area live. */
   const addDots = async (entry: Entry) => {
-    const { outline } = entry;
+    const { outline, place } = entry;
     try {
-      const dots = await findDots(outline);
+      const dots = await findDots(outline, place && (place.counts.world ? "world" : "us"));
       if (!entries.includes(entry) || entry.outline !== outline) return;
       entry.dots = dots;
       drawDots();
@@ -401,8 +426,10 @@ function openMap(): void {
   };
 
   const unitOf = (shape: Shape): Unit => ("circle" in shape ? shape.circle.unit : "box" in shape ? shape.box.unit : unit());
+  /** Square meters. */
+  const extentOf = ({ outline, place }: Entry) => (place ? place.km2 * 1e6 : areaOf(outline));
   /** How big an area is, if they asked to see it. */
-  const sizeShown = ({ shape, outline }: Entry) => (showAreaBox.checked ? areaInWords(outline, unitOf(shape)) : undefined);
+  const sizeShown = (entry: Entry) => (showAreaBox.checked ? areaInWords(extentOf(entry), unitOf(entry.shape)) : undefined);
 
   /** List the areas with their numbers. */
   const listAreas = () => {
@@ -438,7 +465,7 @@ function openMap(): void {
           nameForm.hidden = true;
           render("");
           drawAreas(); // Its name makes way for the handle.
-          if (chosen) bringIntoView([entry.outline], true);
+          if (chosen) bringIntoView([frameFor(entry)], true);
         });
         const item = document.createElement("li");
         item.append(button);
@@ -466,7 +493,7 @@ function openMap(): void {
     if (entries.length && isCounted) setLink(link);
 
     panel.classList.remove("drawing", "stroke");
-    if (chosen) handle.show({ ...chosen, color: areaVariable(chosen.slot), name: several ? nameOf(chosen) : "this area", named: several });
+    if (chosen && !chosen.place) handle.show({ ...chosen, color: areaVariable(chosen.slot), name: several ? nameOf(chosen) : "this area", named: several });
     else handle.hide();
     result.classList.toggle("several", several);
     exampleBox.hidden = entries.length > 0;
@@ -483,7 +510,7 @@ function openMap(): void {
     compareButton.textContent = several ? "Add another" : "Compare";
     areaList.hidden = !several;
     if (!several) nameForm.hidden = true;
-    if (chosen && !("ring" in chosen.shape)) {
+    if (chosen && isSized(chosen.shape)) {
       showSize("circle" in chosen.shape ? "circle" : "box", chosen.shape);
       sizeInput.setCustomValidity("");
     } else showSize(undefined);
@@ -508,7 +535,7 @@ function openMap(): void {
       const { found } = chosen!;
       if (hasFailed) show({ title: "The count didn't finish", brief: failure, buttons: [retryButton] }, spoken);
       else if (!found) show({ title: "Counting…" }, spoken);
-      else show({ ...found, area: sizeShown(chosen!), lines: detailsOf(chosen!), note: sentences(...notes), buttons: [shareButton, pictureButton, compareButton, copyButton, moreButton] }, spoken);
+      else show({ ...found, title: titleOf(chosen!), area: sizeShown(chosen!), lines: detailsOf(chosen!), note: sentences(...notes), buttons: [shareButton, pictureButton, compareButton, copyButton, moreButton] }, spoken);
       return;
     }
     listAreas();
@@ -517,6 +544,7 @@ function openMap(): void {
       people: entry.found?.people ?? 0,
       isEstimate: !!entry.found?.isEstimate,
       ring: entry.outline.flatMap(([lng, lat]) => toGrid(lng, lat)),
+      place: entry.place?.id,
     }));
     show(
       {
@@ -540,7 +568,11 @@ function openMap(): void {
     );
   };
 
+  /** The number of an area that is alone, with its name if it is a state or country. */
+  const titleOf = ({ place, found }: Entry) => (place ? `${place.name}: ${found!.title}` : found!.title);
+
   const endDrawing = () => {
+    pickTip.remove();
     stopDrawing?.();
     stopDrawing = drawing = drawnCenter = held = undefined;
     adding = false;
@@ -607,34 +639,37 @@ function openMap(): void {
       const [left, top, right, bottom] = edges(points);
       return Math.max(right - left, bottom - top);
     };
-    const all = entries.map(({ outline }) => outline);
-    const fit = all.every((outline) => span(outline) > span(all.flat()) / 8);
-    bringIntoView(fit ? all : [entry.outline], true);
+    const all = entries.map(frameFor);
+    const fit = all.every((frame) => span(frame) > span(all.flat()) / 8);
+    bringIntoView(fit ? all : [frameFor(entry)], true);
   };
 
   /** What is behind the Details button. */
-  const detailsOf = ({ shape, outline, found }: Entry): string[] => {
+  const detailsOf = (entry: Entry): string[] => {
+    const { shape, found } = entry;
     if (!found) return [];
-    return [describeArea(outline, unitOf(shape), found.people, found.isEstimate), ...found.lines];
+    return [describeArea(extentOf(entry), unitOf(shape), found.people, found.isEstimate), ...found.lines];
   };
 
   /** What to show for the people counted in an outline. */
-  const toFound = ({ us, world, versions }: Counts, outline: Point[]): Entry["found"] => {
+  const toFound = (counts: Counts, outline: Point[], isPlace = false): Entry["found"] => {
+    const { us, world, versions } = counts;
     const people = us.population + (world ?? 0);
     const isEstimate = hasEstimate(world);
     // A number that is mostly guesswork at the edges isn't worth comparing.
     const vague = us.high - us.low > us.population / 2;
     const comparison = vague ? undefined : compare(people, isEstimate, outline);
-    return { ...describe(us, world), comparison, people, isEstimate, versions };
+    return { ...(isPlace ? describePlace(counts) : describe(us, world)), comparison, people, isEstimate, versions };
   };
 
   /** Count the people in an area, and show them. */
   const count = async (entry: Entry) => {
     delete entry.failed;
+    if (entry.place) entry.found = toFound(entry.place.counts, entry.outline, true); // That was done ahead of time.
     render(entries.length > 1 ? "" : undefined);
     try {
       const { outline } = entry;
-      entry.found = toFound(await findPeople(outline), outline);
+      entry.found ??= toFound(await findPeople(outline), outline);
     } catch (error) {
       console.error(error);
       entry.failed = true;
@@ -652,7 +687,8 @@ function openMap(): void {
    */
   const accept = (shape: Shape, outline: Point[], old?: Entry, moved?: Pick<Entry, "origin" | "middle">) => {
     const slot = old?.slot ?? (adding ? freeSlot() : 0);
-    const entry: Entry = { shape, outline, slot, name: old?.name, middle: moved?.middle ?? handleSpot(shape, outline), origin: moved?.origin };
+    const place = "place" in shape ? getPlace(shape.place) : undefined;
+    const entry: Entry = { shape, outline, place, slot, name: old?.name, middle: moved?.middle ?? handleSpot(shape, outline), origin: moved?.origin };
     entries = old ? entries.map((other) => (other === old ? entry : other)) : adding ? [...entries, entry] : [entry];
     chosen = old || moved ? entry : undefined;
     if (entries.length === 1) chosen = entry;
@@ -675,6 +711,7 @@ function openMap(): void {
     const pixel = GRID_SIZE / (512 * 2 ** map.getZoom()); // One screen pixel in grid units.
     const ring = tidyRing(line.flatMap(([lng, lat]) => toGrid(lng, lat)), pixel);
     if (ring.length < 6 || Math.abs(signedArea(ring)) < 100 * pixel ** 2) {
+      if (line.length === 1) void offerAt(map.project(line[0]!)); // A tap.
       return refuse("That shape was too small", "Drag around an area in one stroke. Two fingers move the map.");
     }
     if (isWiderThanWorld(ring)) {
@@ -682,6 +719,61 @@ function openMap(): void {
     }
     accept({ ring }, toOutline(ring));
     return true;
+  };
+
+  /** A small box with buttons for counting the states and countries at a spot. */
+  const pickTip = new Popup({ closeButton: false, className: "pick", offset: 10, maxWidth: "18rem" });
+  let tapped = 0;
+
+  /** Offer to count some places. Nothing changes until a button is pressed. */
+  const offer = (at: Point, places: Place[]) => {
+    const isAdding = adding || entries.length > 1;
+    const news = places.filter(({ id }) => !entries.some((entry) => entry.place?.id === id));
+    if (!news.length || drawing === "move" || (isAdding && entries.length === MAX_SHAPES)) return;
+    const take = (place: Place, joins: boolean) => {
+      pickTip.remove();
+      endDrawing();
+      adding = joins;
+      accept({ place: place.id }, place.outline);
+      (joins ? compareButton : shareButton).focus();
+    };
+    const box = document.createElement("div");
+    box.style.display = "contents";
+    for (const place of news) {
+      const row = document.createElement("div");
+      row.className = "row";
+      const button = (word: string, joins: boolean, isShort: boolean) => {
+        const made = document.createElement("button");
+        made.type = "button";
+        const name = `${NEEDS_THE.test(place.name) ? "the " : ""}${place.name}`;
+        made.textContent = isShort ? word : `${word} ${name}`;
+        made.setAttribute("aria-label", `${word} ${name}`);
+        made.addEventListener("click", () => take(place, joins));
+        return made;
+      };
+      if (entries.length === 1 && !adding) {
+        const name = document.createElement("span");
+        name.textContent = place.name;
+        row.append(name, button("Count", false, true), button("Compare", true, true));
+      } else row.append(button(isAdding ? "Add" : "Count", isAdding, false));
+      box.append(row);
+    }
+    pickTip.setDOMContent(box).setLngLat(at).addTo(map);
+  };
+
+  /** Offer the state and country at a spot on the screen. */
+  const offerAt = async ({ x, y }: { x: number; y: number }) => {
+    const mine = ++tapped;
+    const at = map.unproject([x, y]).toArray() as Point;
+    if (nearUS([at[0], at[1], at[0], at[1]])) void loadPlace("US").catch(() => {}); // Likely needed next.
+    try {
+      const places = await placesAt(at, (TAP_REACH * 360) / (512 * 2 ** map.getZoom()));
+      if (mine !== tapped) return; // They tapped somewhere else.
+      // From far away, people mean the country.
+      offer(at, map.getZoom() < STATE_ZOOM ? places.reverse() : places);
+    } catch (error) {
+      console.error(error); // They can still draw.
+    }
   };
 
   const countSized = (wanted: Sized): boolean => {
@@ -713,14 +805,17 @@ function openMap(): void {
   }
   let target: Target | undefined;
 
+  /** What moves: a country leaves its smaller islands behind. */
+  const bodyOf = ({ outline, place }: Entry) => place?.main ?? outline;
+
   /** An area somewhere else, or nothing if it doesn't fit there: too near a pole, or too wide. */
   const moveArea = (entry: Entry, to: Point): Target | undefined => {
     entry.origin ??= {
-      outline: toOutline(addPoints(entry.outline.flatMap(([lng, lat]) => toGrid(lng, lat)))),
+      outline: toOutline(addPoints(bodyOf(entry).flatMap(([lng, lat]) => toGrid(lng, lat)))),
       middle: entry.middle,
     };
     const { shape, origin } = entry;
-    const sized = !("ring" in shape) && withCenter(shape, to);
+    const sized = isSized(shape) && withCenter(shape, to);
     const outline = sized ? outlineOf(sized) : moveOutline(origin.outline, origin.middle, to);
     const ring = outline?.flatMap(([lng, lat]) => toGrid(lng, lat));
     return outline && ring && !isWiderThanWorld(ring) ? { shape: sized || { ring }, outline, middle: to } : undefined;
@@ -728,10 +823,11 @@ function openMap(): void {
 
   /** Count `entry` where it was moved to. It takes the place of `old`, or joins the others. */
   const settle = (entry: Entry, to: Target, old?: Entry) => {
-    if (!("ring" in to.shape)) {
+    if (isSized(to.shape)) {
       const shape = tidySized(to.shape);
       return accept(shape, outlineOf(shape)!, old, { middle: centerOf(shape) });
     }
+    if (!("ring" in to.shape)) return;
     const [left, top, right, bottom] = edges(toOutline(to.shape.ring));
     const [[x0, y0], [x1, y1]] = [toGrid(left, top), toGrid(right, bottom)];
     const ring = tidyRing(to.shape.ring, Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / 2000);
@@ -745,8 +841,8 @@ function openMap(): void {
         const { x, y } = map.project(point);
         return [x, y];
       }));
-    const [left, top, right, bottom] = boxOf(entry.outline);
-    const taken = entries.map(({ outline }) => boxOf(outline));
+    const [left, top, right, bottom] = boxOf(bodyOf(entry));
+    const taken = entries.map((other) => boxOf(bodyOf(other)));
     const { x, y } = map.project(entry.middle);
     const [across, down] = [Math.max((right - left) * 1.08, right - left + 12), Math.max((bottom - top) * 1.08, bottom - top + 12)];
     const [sideways, upright] = [[[across, 0], [-across, 0]], [[0, down], [0, -down]]] as [number, number][][];
@@ -796,7 +892,8 @@ function openMap(): void {
     chosen = undefined;
     entries = shapes.map((shape, slot) => {
       const outline = outlineOf(shape)!;
-      return { shape, outline, middle: handleSpot(shape, outline), slot, name: names[slot] };
+      const place = "place" in shape ? getPlace(shape.place) : undefined;
+      return { shape, outline, place, middle: handleSpot(shape, outline), slot, name: names[slot] };
     });
     return entries;
   };
@@ -812,7 +909,7 @@ function openMap(): void {
     drawAreas();
     render();
     shareButton.focus(); // The button that was pressed is gone.
-    bringIntoView(entries.map(({ outline }) => outline), true, true);
+    bringIntoView(entries.map(frameFor), true, true);
   };
   ideasButton.addEventListener("click", () => {
     introOpen = !introOpen;
@@ -820,6 +917,7 @@ function openMap(): void {
   });
   // Touching the map puts the introduction out of the way.
   map.getCanvas().addEventListener("pointerdown", () => {
+    preparePlaces(); // This may be a tap.
     if (!introOpen || entries.length || drawing) return;
     closeIntro();
     render("");
@@ -853,12 +951,19 @@ function openMap(): void {
       }
       return;
     }
+    if (!framesOf(link.shapes)) {
+      const { hash } = location;
+      reset();
+      setLink(hash); // So that reloading the page tries again.
+      show({ title: "That link didn't load", brief: "Check your connection and reload the page." });
+      return;
+    }
     const opened = place(link);
     showAreaBox.checked = link.showArea;
     linkVersion = link.version;
     drawAreas();
     void Promise.all(opened.map(count)).then(() => {
-      if (!drawing && entries === opened) bringIntoView(entries.map(({ outline }) => outline), false);
+      if (!drawing && entries === opened) bringIntoView(entries.map(frameFor), false);
     });
   };
 
@@ -974,7 +1079,7 @@ function openMap(): void {
   unitSelect.addEventListener("change", forgive);
   sizeForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    const center = drawnCenter?.() ?? (chosen && !("ring" in chosen.shape) && centerOf(chosen.shape));
+    const center = drawnCenter?.() ?? (chosen && isSized(chosen.shape) && centerOf(chosen.shape));
     if (!center) return;
     const size = sizeInput.valueAsNumber;
     const isBox = !heightInput.hidden;
@@ -1026,12 +1131,13 @@ function openMap(): void {
   shareButton.addEventListener("click", async () => {
     const url = location.href;
     const size = sizeShown(entries[0]!);
-    const { title, comparison } = entries[0]!.found!;
+    const { comparison } = entries[0]!.found!;
+    const title = titleOf(entries[0]!);
     const live = title === "1 person" ? "lives" : "live";
     const text =
       entries.length > 1
         ? entries.map((entry) => `${lineFor(entry)}.`)
-        : [/ (person|people)$/.test(title) ? `${title} ${live} in this area.` : `${title}.`, comparison, size && `It covers ${size}.`];
+        : [!entries[0]!.place && / (person|people)$/.test(title) ? `${title} ${live} in this area.` : `${title}.`, comparison, size && `It covers ${size}.`];
     // Phones have a good share menu. On computers, copying is quicker.
     if (navigator.share && matchMedia("(pointer: coarse)").matches) {
       try {
@@ -1052,10 +1158,10 @@ function openMap(): void {
     let said = "";
     try {
       const several = entries.length > 1;
-      const { title, comparison } = entries[0]!.found!;
-      const blob = await makePicture(map.getStyle(), edges(entries.flatMap(({ outline }) => outline)), {
+      const { comparison } = entries[0]!.found!;
+      const blob = await makePicture(map.getStyle(), edges(entries.flatMap(frameFor)), {
         dark: isDark(),
-        title: several ? headline.textContent! : title,
+        title: several ? headline.textContent! : titleOf(entries[0]!),
         lines: several ? entries.map(lineFor) : [comparison, sizeShown(entries[0]!)].filter((line) => !!line) as string[],
         credit: `Map: OpenFreeMap © OpenMapTiles, data from OpenStreetMap. People: ${[
           entries.some(({ found }) => found!.lines.some((line) => line.includes("2020 Census"))) && "2020 Census",
@@ -1095,18 +1201,20 @@ function openMap(): void {
   });
 
   // A link opened in a tab that already has the map. Changes made by setLink don't come here.
-  addEventListener("hashchange", () => {
+  addEventListener("hashchange", async () => {
     if (!styleLoaded) return;
     const { hash } = location;
     const link = readLink(hash);
+    await loadShapes(link?.shapes ?? []);
+    if (location.hash !== hash) return; // It changed again.
     reset();
     setLink(hash);
-    const corners = link?.shapes.flatMap((shape) => outlineOf(shape)!);
+    const corners = link && framesOf(link.shapes);
     if (corners) map.jumpTo(map.cameraForBounds(edges(corners), { padding: firstPadding(), maxZoom: 17 })!);
     openLink(link);
   });
 
-  searchBox(({ view }) => {
+  searchBox(({ view, place }) => {
     if (introOpen) {
       closeIntro();
       render();
@@ -1114,6 +1222,7 @@ function openMap(): void {
     const box =
       "box" in view ? view.box : edges(circleOutline({ center: view.center, radius: view.km, unit: "km" }) ?? [view.center]);
     map.fitBounds(box, { padding: firstPadding(), maxZoom: 14 });
+    if (place) void loadPlace(place).then((found) => found && offer(middle(found.main), [found]), () => {});
   });
 
   clearButton.addEventListener("click", () => (drawing ? cancelDrawing() : reset()));
@@ -1182,7 +1291,7 @@ function openMap(): void {
       source: "shape",
       filter: ["==", ["geometry-type"], "Polygon"],
       layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": ["get", "color"], "line-width": LINE_WIDTH },
+      paint: { "line-color": ["get", "color"], "line-width": ["get", "width"] },
     });
     map.addSource("square", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     map.addLayer({
@@ -1195,6 +1304,7 @@ function openMap(): void {
       closeDot();
       const dot = dotAt(point);
       if (dot) openDot(dot);
+      else void offerAt(point);
     });
     map.on("mousemove", ({ point }) => {
       map.getCanvas().style.cursor = dotAt(point) ? "pointer" : "";

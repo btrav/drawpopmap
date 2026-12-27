@@ -41,10 +41,12 @@ const names = new Intl.DisplayNames(["en"], { type: "region" });
 const countries = [...new Set(places.map(({ country }) => country))].map((code) => [
   names.of(code),
   ...boxOf(places.filter(({ country }) => country === code)),
+  code,
 ]);
 const states = STATES.map(([code, name]) => [
   name,
   ...boxOf(places.filter(({ country, adminCode }) => country === "US" && adminCode === code)),
+  `US-${code}`,
 ]);
 const count = (least) => places.filter(({ population }) => population >= least).length;
 const hundredths = (axis) => places.map(({ loc }) => Math.round(loc.coordinates[axis] * 100));
