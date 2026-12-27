@@ -15,6 +15,8 @@ export interface PlaceList {
   sizes: [number, number];
   /** Countries and US states. */
   areas: [name: string, west: number, east: number, south: number, north: number, code: string][];
+  /** Regions of other countries, by pipeline/pick.py. The country is a part of some names. */
+  regions: PlaceList["areas"];
   stateNames: Record<string, string>;
 }
 
@@ -22,7 +24,7 @@ export interface Match {
   name: string;
   /** The state or country it is in. */
   region: string;
-  /** The code of a country or US state. See pick.ts. */
+  /** The code of a country, state or region. See pick.ts. */
   place?: string;
   /** Where to look: a box, or a point and how many km around it. */
   view: { box: [west: number, south: number, east: number, north: number] } | { center: Point; km: number };
@@ -47,10 +49,13 @@ export function makeSearch(list: PlaceList): (typed: string) => Match[] {
   const states = list.states.split(",");
   const names = list.names.map(simplify);
   const areas = list.areas.map(([name]) => simplify(name));
+  const regionNames = list.regions.map(([name]) => name.split(", ")[0]!);
+  const plainRegions = regionNames.map(simplify);
 
+  const nameOf = (code: string) => (regions[code] ??= country.of(code) ?? code);
   const regionOf = (i: number) => {
     const code = list.countries.slice(2 * i, 2 * i + 2);
-    return states[i] ? (list.stateNames[states[i]!] ?? states[i]!) : (regions[code] ??= country.of(code) ?? code);
+    return states[i] ? (list.stateNames[states[i]!] ?? states[i]!) : nameOf(code);
   };
   const toMatch = (i: number): Match => ({
     name: list.names[i]!,
@@ -72,13 +77,28 @@ export function makeSearch(list: PlaceList): (typed: string) => Match[] {
       const match = { name, region: "", place, view: { box: [west, south, east, north] } } satisfies Match;
       (areas[i] === text ? whole : starts).push(match);
     });
+    const [sameRegions, regionStarts]: [Match[], Match[]] = [[], []];
+    list.regions.forEach(([, west, east, south, north, place], i) => {
+      const name = plainRegions[i]!;
+      const more = text.startsWith(`${name} `) && text.slice(name.length + 1);
+      if (!name.startsWith(text) && !more) return;
+      const region = nameOf(place.slice(0, place.indexOf("-")));
+      if (more && !simplify(region).startsWith(more)) return;
+      const match = { name: regionNames[i]!, region, place, view: { box: [west, south, east, north] } } satisfies Match;
+      (more || name === text ? sameRegions : regionStarts).push(match);
+    });
+    const same: Match[] = []; // Cities with exactly this name.
     for (let i = 0; i < names.length && starts.length < MOST; i++) {
       const name = names[i]!;
-      if (name.startsWith(text)) starts.push(toMatch(i));
+      if (name === text) same.push(toMatch(i));
+      else if (name.startsWith(text)) starts.push(toMatch(i));
       else if (text.startsWith(`${name} `) && isRegion(i, text.slice(name.length + 1))) whole.push(toMatch(i));
       else if (inside.length < MOST && name.includes(` ${text}`)) inside.push(toMatch(i));
     }
-    return [...whole, ...starts, ...inside].slice(0, MOST);
+    const exact = [...whole, ...same.slice(0, 1), ...sameRegions.slice(0, 2), ...same.slice(1)];
+    // Leave room for a region, which would otherwise come after many small towns.
+    const others = [...starts.slice(0, 2), ...regionStarts.slice(0, 1), ...starts.slice(2), ...regionStarts.slice(1)];
+    return [...exact, ...others, ...inside].slice(0, MOST);
   };
 }
 

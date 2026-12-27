@@ -50,7 +50,7 @@ npm run trial 08                # compares the browser counter with those
 
 `python pipeline/world.py` downloads the [GHS-POP](https://registry.opendata.aws/ghs-pop/) world population grid for 2020 (6 GB) and packs it into `public/data/world/` in about 5 minutes. It leaves out the 50 states, DC and Puerto Rico, along the Census Bureau's own outline, so shapes across the border count each side once. It checks that every other country keeps its total. `npm run audit:world` then reads every tile back.
 
-`python pipeline/borders.py` counts the people of that grid in each region of Natural Earth (about 5 minutes), and `python pipeline/pick.py` writes `public/places/`, the borders and counts behind tapping a state or country. Those files are small and in the repo. Run both again after either data set changes, or shared links will say that the data changed.
+`python pipeline/borders.py` counts the people of that grid in each country and region (about 10 minutes, and 2 GB to download the first time), and `python pipeline/pick.py` writes `public/places/`, the borders and counts behind tapping a state, region or country, and adds the regions to the place search. Which regions a country has, and their names, are in `pipeline/regions.py`. Those files are small and in the repo. Run both again after either data set changes, or shared links will say that the data changed.
 
  After either data set changes, `npm run examples` counts the first screen's examples again. To see the result on the map, start the site with `VITE_DATA=all npm run dev`.
 
@@ -83,4 +83,4 @@ The 2020 counts stay until the 2030 Census. If the Census Bureau or the European
 
 ## Licence and credits
 
-Code: [MIT](LICENSE). Population: US Census Bureau, 2020 Census. World grid: GHS-POP R2023A, European Commission, Joint Research Centre, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), repacked. Place search: [GeoNames](https://www.geonames.org), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), rebuilt with `pipeline/search.mjs`. Background map: [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, data from [OpenStreetMap](https://www.openstreetmap.org/copyright).
+Code: [MIT](LICENSE). Population: US Census Bureau, 2020 Census. World grid: GHS-POP R2023A, European Commission, Joint Research Centre, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), repacked. Place search: [GeoNames](https://www.geonames.org), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), rebuilt with `pipeline/search.mjs`. Borders of countries and regions: [Natural Earth](https://www.naturalearthdata.com), public domain, with people put in regions by [geoBoundaries](https://www.geoboundaries.org), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Background map: [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, data from [OpenStreetMap](https://www.openstreetmap.org/copyright).

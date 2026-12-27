@@ -6,7 +6,8 @@
  *
  *   npm install --no-save all-the-cities && node pipeline/search.mjs
  *
- * See src/search.ts for what is in the file.
+ * Then run pipeline/pick.py, which adds the regions of other countries. See src/search.ts for what is in
+ * the file.
  */
 import { writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
@@ -60,6 +61,7 @@ const data = gzipSync(
     lat: hundredths(1),
     sizes: [count(1_000_000), count(100_000)],
     areas: [...countries, ...states],
+    regions: [],
     stateNames: Object.fromEntries(STATES),
   }),
   { level: 9 },

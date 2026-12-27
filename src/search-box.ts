@@ -50,7 +50,7 @@ export function searchBox(onPick: (match: Match) => void) {
         button.textContent = match.name;
         if (match.region) {
           const region = document.createElement("span");
-          region.textContent = ` ${match.region}`;
+          region.textContent = match.place ? ` region, ${match.region}` : ` ${match.region}`; // A city can have the same name.
           button.append(region);
         }
         button.addEventListener("click", () => pick(match));

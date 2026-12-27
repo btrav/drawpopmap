@@ -1,10 +1,11 @@
-"""Write the borders and counts behind tapping a state or a country.
+"""Write the borders and counts behind tapping a state, a region or a country.
 
-Usage: python pipeline/pick.py      (after borders.py, about a minute)
+Usage: python pipeline/pick.py      (after borders.py and search.mjs, about a minute)
 
 Writes to public/places/:
   index.bin  which countries are near each spot, see write_index
   <code>.bin  one country: its borders, the regions in it, and who lives in each
+And adds the regions to public/search.bin. See regions.py for which they are.
 """
 
 import csv
@@ -23,6 +24,7 @@ from shapely.geometry import LineString
 
 from borders import PEOPLE, RAW, SKIPPED, US
 from common import DATA, GRID_BITS, ROOT, SITE_DATA, STATES, official_counts
+from regions import area_of, code_of, full_names, read_regions
 
 OUT = ROOT / "public" / "places"
 GRID = 2**GRID_BITS
@@ -31,6 +33,7 @@ EARTH = 40_075.017  # Kilometers around the equator.
 DETAIL = 450  # A border may be off by this part of the size of the smaller place next to it.
 SMALLEST = 0.02  # But no more exact than this many kilometers.
 CELL = 0.5  # Degrees across a cell of the index.
+FAR_ISLAND = 0.03  # An island smaller than this part of the main one doesn't have to be in view.
 NEAR = 0.1  # And how far outside a cell a country still counts as near it.
 
 # Natural Earth's own codes, for places without an ISO code or with someone else's.
@@ -57,12 +60,6 @@ def to_grid(points):
 def km_per_unit(y):
     """How many kilometers a grid unit is, this far down the world."""
     return EARTH / GRID / math.cosh(math.pi * (1 - 2 * y / GRID))
-
-
-def area_of(shape):
-    """Square kilometers on the ground, on a sphere of the same area as the Earth."""
-    rad = lambda points: np.column_stack([np.radians(points[:, 0]), np.sin(np.radians(points[:, 1]))]) * 6371.0072
-    return shapely.area(shapely.transform(shapely.segmentize(shape, 0.1), rad))
 
 
 def in_one_piece(shapes):
@@ -136,9 +133,16 @@ def simplify(lines, off):
 
 
 def view_of(boxes, busy):
-    """The box to look at: the biggest part, and any others that reach into the box most people live in."""
+    """The box to look at: the biggest part, and any others that reach into the box most people live in.
+
+    If that isn't known, it is the biggest part and any others that aren't tiny next to it.
+    """
     view = np.array(max(boxes)[1], float)
-    west, east, south, north = busy or (-180, 180, -85, 85)
+    if not busy:
+        big = np.array([box for area, box in boxes if area >= max(boxes)[0] * FAR_ISLAND])
+        view = np.array([*big[:, :2].min(0), *big[:, 2:].max(0)], float)
+        return to_view(view)
+    west, east, south, north = busy
     (left, bottom), (right, top) = to_grid(np.array([[west, south], [east, north]], float))
     reaches = lambda box, turn: box[0] <= right + turn and box[2] >= left + turn and box[1] <= bottom and box[3] >= top
     # All of it may have been moved past the 180° line.
@@ -146,6 +150,10 @@ def view_of(boxes, busy):
     for _, (x0, y0, x1, y1) in boxes:
         if reaches((x0, y0, x1, y1), turn):
             view = np.array([*np.minimum(view[:2], (x0, y0)), *np.maximum(view[2:], (x1, y1))])
+    return to_view(view)
+
+
+def to_view(view):
     lng = lambda x: round((x / GRID - 0.5) * 360, 2)
     lat = lambda y: round(math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / GRID)))), 2)
     return [lng(view[0]), lat(view[3]), lng(view[2]), lat(view[1])]
@@ -162,7 +170,7 @@ def join(rings, lines):
 def pack(version, shapes, facts, busy=None, whole=None):
     """Make a country's file.
 
-    `facts` are what to say about each of `shapes`. `busy` is the box most people live in, and `whole`
+    `facts` are what to say about each of `shapes`, or nothing to leave one out. `busy` is the box most people live in, and `whole`
     lists the shapes that make up the country, which goes last, if they are its regions.
 
     In the file, the points of all lines follow each other, as steps from the point before. `step` is how
@@ -184,6 +192,8 @@ def pack(version, shapes, facts, busy=None, whole=None):
     lines = [np.rint(points / finest).astype(np.int64) for points, _ in done]
     places = []
     for fact, mine, far, km in zip(facts, rings, off, size):
+        if not fact:
+            continue  # It is only here as a part of the country.
         polygons = []  # Each ring with its size and box, and whether it is a hole.
         for is_outer, ring in mine:
             points = np.array(join(ring, lines)).reshape(-1, 2) * finest
@@ -202,7 +212,7 @@ def pack(version, shapes, facts, busy=None, whole=None):
                     boxes.append((area, box))
             elif keep and keeping:
                 shape[-1].append(ring)
-        places.append({**fact, "km2": float(f"{km**2:.5g}"), "view": view_of(boxes, busy and fact["id"] in busy and busy[fact["id"]]), "shape": shape})
+        places.append({**fact, "km2": float(f"{km**2:.5g}"), "view": view_of(boxes, busy and busy.get(fact["id"])), "shape": shape})
     used = sorted({n if n >= 0 else ~n for p in places for poly in p["shape"] for ring in poly for n in ring})
     number = {n: i for i, n in enumerate(used)}
     renumber = lambda n: number[n] if n >= 0 else ~number[~n]
@@ -264,9 +274,40 @@ def write_us(version, busy):
 
 
 def write_country(job):
-    code, name, people, shape, version, busy = job
+    """Write a country's file. Returns its size, and what the search needs to know about its regions."""
+    code, name, people, shapes, facts, version, busy = job
     fact = {"id": code, "name": name, "people": people}
-    return save(code, pack(version, [shape], [fact], busy))
+    whole = list(range(len(shapes))) if facts else None
+    file = pack(version, shapes, [*facts, fact], busy, whole)
+    found = [[p["name"], *(p["view"][i] for i in (0, 2, 1, 3)), p["id"]] for p in file["places"] if p["id"] != code]
+    return save(code, file), found
+
+
+def describe_regions(people, own, names):
+    """The regions of each country: their shapes and what to say about them, or nothing for leftovers."""
+    found = {}
+    for country, (called, shapes) in read_regions(RAW / "ne10r.json").items():
+        if country in IGNORED | TOO_SMALL:
+            continue
+        code = lambda name: f"{own[country]}-{code_of(name)}"
+        fact = lambda name: {"id": code(name), "name": name, "people": round(people[country, name])}
+        found[country] = shapes, [name and fact(name) for name in called]
+    facts = [(names[country], fact) for country, (_, all_facts) in found.items() for fact in all_facts if fact]
+    ids = Counter(fact["id"] for _, fact in facts)
+    assert max(ids.values()) == 1, [i for i, times in ids.items() if times > 1]
+    states = json.loads(gzip.open(ROOT / "public" / "search.bin").read())["stateNames"].values()
+    full = full_names([(country, fact["name"]) for country, fact in facts], [*names.values(), *states])
+    for (_, fact), name in zip(facts, full):
+        fact["name"] = name
+    return found
+
+
+def add_to_search(found):
+    """Put the regions in the list behind the place search, those with the most people first."""
+    path = ROOT / "public" / "search.bin"
+    content = json.loads(gzip.open(path).read()) | {"regions": found}
+    path.write_bytes(gzip.compress(json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0))
+    return path.stat().st_size
 
 
 def write_index(shapes):
@@ -299,10 +340,11 @@ def main():
     OUT.mkdir(parents=True)
     busy = read_busy()
     versions = {part: json.loads((SITE_DATA / part / "manifest.json").read_text())["version"] for part in ("us", "world")}
-    people = Counter()
+    people, by_region = Counter(), Counter()
     with open(PEOPLE, newline="") as f:
         for row in csv.DictReader(f):
             people[JOINED.get(row["country"], row["country"])] += float(row["people"])
+            by_region[row["country"], row["region"]] = float(row["people"])
     frame = pyogrio.read_dataframe(RAW / "ne10c.json", columns=["ADM0_A3", "ISO_A2_EH", "NAME_EN"])
     own = {code: iso if len(iso) == 2 else code for code, iso in zip(frame.ADM0_A3, frame.ISO_A2_EH)}
     own["IOA"] = "IOA"  # Natural Earth gives it Australia's.
@@ -315,14 +357,19 @@ def main():
     assert len(shapes) == len(parts), "two countries have the same code"
     lost = set(people) - set(parts) - TOO_SMALL
     assert not lost, f"people in countries that were left out: {lost}"
+    inside = describe_regions(by_region, own, names)
     jobs = [
-        (own[code], names[code], round(people[code]), shapes[own[code]], versions["world"], busy)
+        (own[code], names[code], round(people[code]), *inside.get(code, ([shapes[own[code]]], [])), versions["world"], busy)
         for code in parts
         if code not in US
     ]
     with ProcessPoolExecutor(4) as pool:
-        sizes = list(pool.map(write_country, jobs, chunksize=4))
-    print(f"{len(jobs)} countries: {sum(sizes) / 1000:.0f} kB, the biggest {max(sizes) / 1000:.0f} kB; {sum(j[2] for j in jobs):,} people")
+        sizes, found = zip(*pool.map(write_country, jobs, chunksize=4))
+    print(f"{len(jobs)} countries: {sum(sizes) / 1000:.0f} kB; {sum(j[2] for j in jobs):,} people")
+    print("The biggest:", ", ".join(f"{job[0]} {size / 1000:.0f} kB" for size, job in sorted(zip(sizes, jobs), key=lambda x: -x[0])[:12]))
+    how_many = {fact["id"]: fact["people"] for _, facts in inside.values() for fact in facts if fact}
+    found = sorted((region for more in found for region in more), key=lambda region: -how_many[region[-1]])
+    print(f"{len(found)} regions; the search list is now {add_to_search(found) / 1000:.0f} kB")
     shapes["US"] = write_us(versions["us"], busy)
     print(f"index: {write_index(shapes) / 1000:.0f} kB")
 
