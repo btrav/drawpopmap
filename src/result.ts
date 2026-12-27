@@ -37,6 +37,12 @@ const WEAK = 10_000;
 const exact = (people: number) => Math.round(people).toLocaleString("en-US");
 const people = (count: string) => `${count} ${count === "1" ? "person" : "people"}`;
 
+/** The people that a dot on the map stands for. A rough number gets two digits, so it doesn't look exact. */
+export function describeDot(count: number, isRough: boolean): string {
+  const step = isRough ? 10 ** Math.max(0, Math.floor(Math.log10(count)) - 1) : 1;
+  return people(exact(Math.max(1, Math.round(count / step) * step)));
+}
+
 /** Whether the world grid adds anyone to the number shown. */
 export const hasEstimate = (world: number | undefined): world is number => world !== undefined && world >= 0.5;
 

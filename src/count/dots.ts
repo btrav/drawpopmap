@@ -13,6 +13,8 @@ export interface Place {
 export interface Dots {
   /** Each dot stands for the people in a tile of this zoom. */
   zoom: number;
+  /** Whether the numbers come from the overview, which has them to within about 5%. */
+  isRough: boolean;
   dots: { at: [lng: number, lat: number]; people: number }[];
 }
 
@@ -60,14 +62,15 @@ export async function findDots(ring: Ring, sets: Pick<Data, "gridsNear" | "overv
   const [left, top, right, bottom] = boundsOf(ring);
   const tiles = (Math.max(right - left, bottom - top) / GRID_SIZE) * 2 ** 12;
   const zoom = 12 - Math.max(0, Math.ceil(Math.log2(tiles / MOST)));
-  if (tiles < FEWEST) return { zoom, dots: [] };
+  const isRough = zoom <= OVERVIEW_ZOOM;
+  if (tiles < FEWEST) return { zoom, isRough, dots: [] };
   const size = GRID_SIZE / 2 ** zoom;
   const cells = new Map<string, Place>();
   for (const moved of ringPerWorld(ring)) {
     const shift = ring[0]! - moved[0]!;
     const [west, north, east, south] = boundsOf(moved);
     for (const set of sets) {
-      const places = zoom > OVERVIEW_ZOOM ? (await set.gridsNear(moved)).flatMap(tilePlaces) : await set.overview();
+      const places = isRough ? await set.overview() : (await set.gridsNear(moved)).flatMap(tilePlaces);
       for (const { x, y, people } of places) {
         if (x < west || x > east || y < north || y > south || !people || !contains(moved, x, y)) continue;
         const key = `${Math.floor((x + shift) / size)}/${Math.floor(y / size)}`;
@@ -82,5 +85,5 @@ export async function findDots(ring: Ring, sets: Pick<Data, "gridsNear" | "overv
   const total = [...cells.values()].reduce((sum, { people }) => sum + people, 0);
   const shown = [...cells.values()].filter(({ people }) => people >= total * LEAST);
   const dots = shown.map(({ x, y, people }) => ({ at: toOutline([x / people, y / people])[0]!, people }));
-  return { zoom, dots };
+  return { zoom, isRough, dots };
 }
