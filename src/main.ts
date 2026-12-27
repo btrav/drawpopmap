@@ -64,6 +64,7 @@ const renameButton = find<HTMLButtonElement>("#rename");
 const removeButton = find<HTMLButtonElement>("#remove");
 const pictureButton = find<HTMLButtonElement>("#picture");
 const moreButton = find<HTMLButtonElement>("#more");
+const switchUnitButton = find<HTMLButtonElement>("#switch-unit");
 const shared = find("#shared");
 const detail = find("#detail");
 const lines = find("#lines");
@@ -237,11 +238,24 @@ export function start(): void {
   }
 }
 
+const AREA_UNIT = "drawpopmap-area-unit";
+/** The unit for areas that they picked on an earlier visit, or the usual one where they are. */
+function firstAreaUnit(usual: Unit): Unit {
+  try {
+    const saved = localStorage.getItem(AREA_UNIT);
+    if (saved === "miles" || saved === "km") return saved;
+  } catch {
+    // Some browsers block it.
+  }
+  return usual;
+}
+
 function openMap(): void {
   const linked = readLink(location.hash);
   const corners = linked && framesOf(linked.shapes);
   const home = regionOf(Intl.DateTimeFormat().resolvedOptions().timeZone);
   const region = WORLD_URL ? home : undefined;
+  let areaUnit = firstAreaUnit(home.areaUnit);
   if (region) unitSelect.value = region.unit;
   const map = new Map({
     container: "map",
@@ -429,7 +443,7 @@ function openMap(): void {
   /** Square meters. */
   const extentOf = ({ outline, place }: Entry) => (place ? place.km2 * 1e6 : areaOf(outline));
   /** How big an area is, in words. */
-  const sizeInWords = (entry: Entry) => areaInWords(extentOf(entry), home.areaUnit);
+  const sizeInWords = (entry: Entry) => areaInWords(extentOf(entry), areaUnit);
 
   /** List the areas with their numbers. */
   const listAreas = () => {
@@ -647,7 +661,7 @@ function openMap(): void {
   const detailsOf = (entry: Entry): string[] => {
     const { found } = entry;
     if (!found) return [];
-    return [describeDensity(extentOf(entry), home.areaUnit, found.people, found.isEstimate), ...found.lines];
+    return [describeDensity(extentOf(entry), areaUnit, found.people, found.isEstimate), ...found.lines];
   };
 
   /** What to show for the people counted in an outline. */
@@ -1093,6 +1107,21 @@ function openMap(): void {
     for (const entry of entries) if (entry.failed) void count(entry);
   });
   moreButton.addEventListener("click", () => showDetails(!!detail.hidden));
+
+  const nameSwitch = () => (switchUnitButton.textContent = `Switch to square ${areaUnit === "miles" ? "km" : "miles"}`);
+  nameSwitch();
+  switchUnitButton.addEventListener("click", () => {
+    areaUnit = areaUnit === "miles" ? "km" : "miles";
+    try {
+      localStorage.setItem(AREA_UNIT, areaUnit);
+    } catch {
+      // Then it lasts until the page is closed.
+    }
+    nameSwitch();
+    render(entries.map(sizeInWords).join(", "));
+    showDetails(true);
+    switchUnitButton.focus();
+  });
 
   renameButton.addEventListener("click", () => {
     nameForm.hidden = !nameForm.hidden;
