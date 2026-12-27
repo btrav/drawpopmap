@@ -12,7 +12,7 @@ import { signedArea } from "./count/area";
 import { GRID_SIZE, isWiderThanWorld, toGrid, toOutline } from "./count/count";
 import type { Dots } from "./count/dots";
 import { COUNTED, EXAMPLES, FIRST_EXAMPLES, type Example } from "./examples";
-import { areaInWords, areaOf, describeArea } from "./ground";
+import { areaInWords, areaOf, describeDensity } from "./ground";
 import { makePicture } from "./picture";
 import { searchBox } from "./search-box";
 import { drawLine, drawMoving, drawSized, growCircle, LINE_WIDTH } from "./draw";
@@ -47,7 +47,6 @@ const result = find("#result");
 const headline = find("#headline");
 const comparison = find("#comparison");
 const areaLine = find("#area");
-const showAreaBox = find<HTMLInputElement>("#show-area");
 const brief = find("#brief");
 const note = find("#note");
 const retryButton = find<HTMLButtonElement>("#retry");
@@ -429,8 +428,8 @@ function openMap(): void {
   const unitOf = (shape: Shape): Unit => ("circle" in shape ? shape.circle.unit : "box" in shape ? shape.box.unit : unit());
   /** Square meters. */
   const extentOf = ({ outline, place }: Entry) => (place ? place.km2 * 1e6 : areaOf(outline));
-  /** How big an area is, if they asked to see it. */
-  const sizeShown = (entry: Entry) => (showAreaBox.checked ? areaInWords(extentOf(entry), unitOf(entry.shape)) : undefined);
+  /** How big an area is, in words. */
+  const sizeInWords = (entry: Entry) => areaInWords(extentOf(entry), unitOf(entry.shape));
 
   /** List the areas with their numbers. */
   const listAreas = () => {
@@ -453,8 +452,7 @@ function openMap(): void {
         button.setAttribute("aria-pressed", String(entry === chosen));
         const number = found?.title.replace(/ (people|person|here)$/, "");
         const name = part("name", nameOf(entry));
-        const size = sizeShown(entry);
-        if (size) name.append(part("size", size));
+        name.append(part("size", sizeInWords(entry).replace(/ (?!\()/g, "\u00a0"))); // Only break between the units.
         button.append(
           part("swatch"),
           name,
@@ -490,7 +488,7 @@ function openMap(): void {
     const isCounted = entries.every(({ found }) => found);
     const version = [0, 1].map((i) => entries.map(({ found }) => found?.versions[i]).find(Boolean));
     const versionText = version.filter(Boolean).join("-");
-    const link = writeLink(entries.map(({ shape }) => shape), versionText, several ? entries.map(({ name }) => name) : [], showAreaBox.checked);
+    const link = writeLink(entries.map(({ shape }) => shape), versionText, several ? entries.map(({ name }) => name) : []);
     if (entries.length && isCounted) setLink(link);
 
     panel.classList.remove("drawing", "stroke");
@@ -536,7 +534,7 @@ function openMap(): void {
       const { found } = chosen!;
       if (hasFailed) show({ title: "The count didn't finish", brief: failure, buttons: [retryButton] }, spoken);
       else if (!found) show({ title: "Counting…" }, spoken);
-      else show({ ...found, title: titleOf(chosen!), area: sizeShown(chosen!), lines: detailsOf(chosen!), note: sentences(...notes), buttons: [shareButton, pictureButton, compareButton, copyButton, moreButton] }, spoken);
+      else show({ ...found, title: titleOf(chosen!), area: sizeInWords(chosen!), lines: detailsOf(chosen!), note: sentences(...notes), buttons: [shareButton, pictureButton, compareButton, copyButton, moreButton] }, spoken);
       return;
     }
     listAreas();
@@ -649,7 +647,7 @@ function openMap(): void {
   const detailsOf = (entry: Entry): string[] => {
     const { shape, found } = entry;
     if (!found) return [];
-    return [describeArea(extentOf(entry), unitOf(shape), found.people, found.isEstimate), ...found.lines];
+    return [describeDensity(extentOf(entry), unitOf(shape), found.people, found.isEstimate), ...found.lines];
   };
 
   /** What to show for the people counted in an outline. */
@@ -961,7 +959,6 @@ function openMap(): void {
       return;
     }
     const opened = place(link);
-    showAreaBox.checked = link.showArea;
     linkVersion = link.version;
     drawAreas();
     void Promise.all(opened.map(count)).then(() => {
@@ -1096,10 +1093,6 @@ function openMap(): void {
     for (const entry of entries) if (entry.failed) void count(entry);
   });
   moreButton.addEventListener("click", () => showDetails(!!detail.hidden));
-  showAreaBox.addEventListener("change", () => {
-    render(showAreaBox.checked ? sentences(...entries.map(sizeShown)) : "The area is hidden.");
-    showDetails(true);
-  });
 
   renameButton.addEventListener("click", () => {
     nameForm.hidden = !nameForm.hidden;
@@ -1128,18 +1121,17 @@ function openMap(): void {
   });
 
   /** An area in one line, for sharing several. */
-  const lineFor = (entry: Entry) => [`${nameOf(entry)}: ${entry.found!.title}`, sizeShown(entry)].filter(Boolean).join(", ");
+  const lineFor = (entry: Entry) => `${nameOf(entry)}: ${entry.found!.title}, ${sizeInWords(entry)}`;
 
   shareButton.addEventListener("click", async () => {
     const url = location.href;
-    const size = sizeShown(entries[0]!);
     const { comparison } = entries[0]!.found!;
     const title = titleOf(entries[0]!);
     const live = title === "1 person" ? "lives" : "live";
     const text =
       entries.length > 1
         ? entries.map((entry) => `${lineFor(entry)}.`)
-        : [!entries[0]!.place && / (person|people)$/.test(title) ? `${title} ${live} in this area.` : `${title}.`, comparison, size && `It covers ${size}.`];
+        : [!entries[0]!.place && / (person|people)$/.test(title) ? `${title} ${live} in this area.` : `${title}.`, comparison, `It covers ${sizeInWords(entries[0]!)}.`];
     // Phones have a good share menu. On computers, copying is quicker.
     if (navigator.share && matchMedia("(pointer: coarse)").matches) {
       try {
@@ -1164,7 +1156,7 @@ function openMap(): void {
       const blob = await makePicture(map.getStyle(), edges(entries.flatMap(frameFor)), {
         dark: isDark(),
         title: several ? headline.textContent! : titleOf(entries[0]!),
-        lines: several ? entries.map(lineFor) : [comparison, sizeShown(entries[0]!)].filter((line) => !!line) as string[],
+        lines: several ? entries.map(lineFor) : [comparison, sizeInWords(entries[0]!)].filter((line) => !!line) as string[],
         credit: `Map: OpenFreeMap © OpenMapTiles, data from OpenStreetMap. People: ${[
           entries.some(({ found }) => found!.lines.some((line) => line.includes("2020 Census"))) && "2020 Census",
           entries.some(({ found }) => found!.isEstimate) && "GHS-POP, European Commission, CC BY 4.0",
