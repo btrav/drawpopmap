@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { boxOutline } from "./box";
 import { circleOutline, type Point } from "./circle";
-import { areaOf, describeArea } from "./ground";
+import { areaInWords, areaOf, describeDensity } from "./ground";
 
 test("a circle covers the same ground anywhere", () => {
   for (const lat of [0, 39.74, -45, 70]) {
@@ -23,12 +23,18 @@ test("Colorado has the area that the projection library gives it", () => {
   expect(areaOf(colorado) / 1e6).toBeCloseTo(269_216.89, 1);
 });
 
-test("words fit the unit, the size and how sure the number is", () => {
-  const outline = circleOutline({ center: [-105, 39.7], radius: 1, unit: "miles" })!;
-  expect(describeArea(areaOf(outline), "miles", 31416, false)).toBe("The area is 3.14 square miles, water included. That's 10,000 people per square mile.");
-  expect(describeArea(areaOf(outline), "km", 12345, true)).toBe("The area is 8.14 square km, water included. That's 1,500 people per square km.");
-  expect(describeArea(areaOf(outline), "km", 0, true)).toBe("The area is 8.14 square km, water included.");
-  const small = circleOutline({ center: [-105, 39.7], radius: 0.1, unit: "km" })!;
-  expect(describeArea(areaOf(small), "km", 0, false)).toContain("31,400 square meters");
-  expect(describeArea(areaOf(small), "miles", 0, false)).toContain("7.76 acres");
+test("areas are given in the unit asked for", () => {
+  const mile = areaOf(circleOutline({ center: [-105, 39.7], radius: 1, unit: "miles" })!);
+  expect(areaInWords(mile, "miles")).toBe("3.14 sq mi");
+  expect(areaInWords(mile, "km")).toBe("8.14 sq km");
+  const small = areaOf(circleOutline({ center: [-105, 39.7], radius: 0.1, unit: "km" })!);
+  expect(areaInWords(small, "miles")).toBe("7.76 acres");
+  expect(areaInWords(small, "km")).toBe("31,400 sq m");
+});
+
+test("density is rounded more for estimates", () => {
+  const mile = areaOf(circleOutline({ center: [-105, 39.7], radius: 1, unit: "miles" })!);
+  expect(describeDensity(mile, "miles", 31416, false)).toBe("That's 10,000 people per square mile, water included.");
+  expect(describeDensity(mile, "km", 12345, true)).toBe("That's 1,500 people per square km, water included.");
+  expect(describeDensity(mile, "km", 0, true)).toBe("The area includes water.");
 });

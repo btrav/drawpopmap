@@ -37,18 +37,16 @@ export function areaOf(outline: Point[]): number {
 const rounded = (value: number, digits: number) =>
   Number(value.toPrecision(digits)).toLocaleString("en-US", { maximumFractionDigits: 6 });
 
-/** An area in square meters in words, such as "78.5 square miles". */
+/** An area in square meters in words, such as "78.5 sq mi". */
 export function areaInWords(meters: number, unit: Unit): string {
   const area = meters / METERS[unit] ** 2;
-  if (area >= 0.1) return `${rounded(area, 3)} square ${unit}`;
-  return unit === "miles" ? `${rounded(area * 640, 3)} acres` : `${rounded(meters, 3)} square meters`;
+  if (area >= 0.1) return `${rounded(area, 3)} sq ${unit === "miles" ? "mi" : "km"}`;
+  return unit === "miles" ? `${rounded(area * 640, 3)} acres` : `${rounded(meters, 3)} sq m`;
 }
 
-/** How big an area is and how closely people live there, in words. Estimates are rounded more. */
-export function describeArea(meters: number, unit: Unit, people: number, isEstimate: boolean): string {
-  const area = meters / METERS[unit] ** 2;
-  const one = unit === "miles" ? "square mile" : "square km";
-  const size = areaInWords(meters, unit);
-  if (people < 0.5) return `The area is ${size}, water included.`;
-  return `The area is ${size}, water included. That's ${rounded(people / area, isEstimate ? 2 : 3)} people per ${one}.`;
+/** How closely people live in an area, in words. Estimates are rounded more. */
+export function describeDensity(meters: number, unit: Unit, people: number, isEstimate: boolean): string {
+  if (people < 0.5) return "The area includes water.";
+  const density = rounded((people * METERS[unit] ** 2) / meters, isEstimate ? 2 : 3);
+  return `That's ${density} people per ${unit === "miles" ? "square mile" : "square km"}, water included.`;
 }

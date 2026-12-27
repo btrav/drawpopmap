@@ -2,17 +2,16 @@ import { expect, test } from "vitest";
 import { nearUS, regionOf } from "./region";
 import { ZONES } from "./zones";
 
-test("the time zone sets where the map starts and its unit", () => {
-  expect(regionOf("Europe/Paris")).toEqual({ center: [2, 49], unit: "km" });
+test("the time zone sets where the map starts and its units", () => {
+  expect(regionOf("Europe/Paris")).toEqual({ center: [2, 49], unit: "km", areaUnit: "km" });
   expect(regionOf("Asia/Calcutta")).toEqual(regionOf("Asia/Kolkata"));
-  expect(regionOf("America/Argentina/Buenos_Aires")).toEqual({ center: [-58, -35], unit: "km" });
-  expect(regionOf("Europe/London")).toEqual({ center: [0, 52], unit: "miles" });
+  expect(regionOf("America/Argentina/Buenos_Aires")).toEqual({ center: [-58, -35], unit: "km", areaUnit: "km" });
+  expect(regionOf("Europe/London")).toEqual({ center: [0, 52], unit: "miles", areaUnit: "km" });
 });
 
 test("US and unknown time zones get the usual US view", () => {
-  for (const zone of ["America/Denver", "Pacific/Honolulu", "America/Indiana/Knox", "UTC", "Etc/GMT+5", "Europe/", "toString/x", "", undefined]) {
-    expect(regionOf(zone)).toEqual({ unit: "miles" });
-  }
+  for (const zone of ["America/Denver", "Pacific/Honolulu", "America/Indiana/Knox"]) expect(regionOf(zone)).toEqual({ unit: "miles", areaUnit: "miles" });
+  for (const zone of ["UTC", "Etc/GMT+5", "Europe/", "toString/x", "", undefined]) expect(regionOf(zone)).toEqual({ unit: "miles", areaUnit: "km" });
 });
 
 test("every time zone in the table can be read", () => {

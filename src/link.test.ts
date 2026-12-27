@@ -147,8 +147,6 @@ test("boxes come back exactly, and damaged ones are refused", () => {
   expect(readLink("#c=-105,40,3x5km&v=abc")).toBeUndefined();
 });
 
-test("a link remembers whether to show the area", () => {
-  const circle = { circle: { center: [-105, 39.7] as [number, number], radius: 5, unit: "km" as const } };
-  expect(readLink(writeLink([circle], "abc", [], true))).toMatchObject({ showArea: true, version: "abc" });
-  expect(readLink(writeLink([circle], "abc"))).toMatchObject({ showArea: false });
+test("links that asked for the area still open", () => {
+  expect(readLink("#c=-105,39.7,5km&a=1&v=abc")).toMatchObject({ shapes: [{ circle: { radius: 5 } }], version: "abc" });
 });
