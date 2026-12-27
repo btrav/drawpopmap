@@ -2,6 +2,8 @@ import { overlap } from "./overlap";
 
 /** One color for each area that can be compared. All are readable as text on white. */
 export const COLORS = ["#c2185b", "#1565c0", "#a84300", "#00695c"];
+/** The same for the dark theme, readable on near black. */
+export const DARK_COLORS = ["#ff6fa3", "#6db5ff", "#ff9d5c", "#4fd0bd"];
 
 export interface Area {
   name: string;

@@ -12,6 +12,8 @@ export interface Caption {
   /** Smaller lines below the title. */
   lines: string[];
   credit: string;
+  /** Whether the words go on a dark background. */
+  dark: boolean;
 }
 
 /** Split text into lines that fit, given how to measure it. */
@@ -69,7 +71,7 @@ export async function makePicture(
       map.once("idle", () => resolve());
       setTimeout(resolve, PATIENCE); // A picture with part of the background is better than none.
     });
-    context.fillStyle = "#fff";
+    context.fillStyle = caption.dark ? "#1e2126" : "#fff";
     context.fillRect(0, 0, WIDTH, HEIGHT);
     context.drawImage(map.getCanvas(), 0, 0, WIDTH, top);
   } finally {
@@ -78,13 +80,13 @@ export async function makePicture(
   }
 
   let y = top + MARGIN;
-  write("700 64px", "#111");
+  write("700 64px", caption.dark ? "#fff" : "#111");
   for (const line of title) context.fillText(line, MARGIN, (y += 74) - 26);
-  write("400 38px", "#333");
+  write("400 38px", caption.dark ? "#ddd" : "#333");
   for (const line of lines) context.fillText(line, MARGIN, (y += 52) - 14);
-  write("700 34px", "#c2185b");
+  write("700 34px", caption.dark ? "#ff8ab5" : "#c2185b");
   context.fillText("benjamintravis.com/drawpopmap", MARGIN, HEIGHT - 84);
-  write("400 20px", "#555");
+  write("400 20px", caption.dark ? "#b8b8b8" : "#555");
   context.fillText(caption.credit, MARGIN, HEIGHT - 40, wide);
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The picture is empty"))), "image/png"),

@@ -1,0 +1,26 @@
+/* The colors of both themes. The colors of areas are set in theme.ts. */
+:root {
+  color-scheme: light;
+  --surface: #fff;
+  --text: #1a1a1a;
+  --muted: #595959;
+  --border: #767676;
+  --rule: #ccc;
+  --soft: #eee;
+  --link: #ad1457;
+  --focus: #1a1a1a;
+  --shadow: rgb(0 0 0 / 25%);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: #1e2126;
+  --text: #ececec;
+  --muted: #b8b8b8;
+  --border: #8a8f98;
+  --rule: #44484f;
+  --soft: #343840;
+  --link: #ff8ab5;
+  --focus: #fff;
+  --shadow: rgb(0 0 0 / 60%);
+}
