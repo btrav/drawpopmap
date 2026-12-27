@@ -11,6 +11,7 @@ The US is left out, because its own blocks are counted instead. See split_border
 Writes to public/data/world/:
   manifest.json     names the other files, as for the US
   totals-<hash>/    how many people are in each tile, see write_totals
+  overview.<hash>.bin  roughly where people are, see write_overview
   tiles-<hash>/     the peopled squares in each tile, see encode_tiles and write_packs
   _headers          how Cloudflare should serve these files
 """
@@ -36,7 +37,7 @@ from rasterio.features import rasterize
 from rasterio.windows import Window
 
 from common import DATA, LEAF, SITE_DATA, STATES
-from package import finish, write_packs, write_totals
+from package import finish, write_overview, write_packs, write_totals
 
 SOURCE = (
     "https://jrc-ghsl.s3.eu-central-1.amazonaws.com/ghs-pop/r2023a/54009/100m/2020/"
@@ -432,8 +433,9 @@ def main():
 
     tx, ty = keys % 2**LEAF, keys >> LEAF
     regions = write_totals(folder, tx, ty, totals / UNIT, UNIT)
+    overview = write_overview(folder, tx, ty, totals / UNIT)
     assert abs(sum(regions["people"]) - after.sum()) < 0.01, "the totals do not add up"
-    finish(folder, written, regions)
+    finish(folder, written, regions, overview)
     print(f"busiest tile: {totals.max() / UNIT:,.0f} people")
 
 

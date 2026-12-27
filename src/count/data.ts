@@ -1,7 +1,8 @@
 import { zxyToTileId } from "pmtiles";
 import { fromBase64, readNumbers, unzip } from "./bytes";
 import type { Ring } from "./area";
-import { classifyTiles, peopledTiles, ZOOM, type Grid, type LoadTile, type Tiles } from "./count";
+import { boundsOf, classifyTiles, GRID_SIZE, peopledTiles, ZOOM, type Grid, type LoadTile, type Tiles } from "./count";
+import { readOverview, type Place } from "./dots";
 import { download } from "./download";
 import { readTotals } from "./totals";
 
@@ -9,6 +10,8 @@ import { readTotals } from "./totals";
 interface Manifest {
   version: string;
   regions: Regions;
+  /** Roughly where people are, see readOverview. Older data doesn't have it. */
+  overview?: string;
   tiles: TileFiles;
 }
 
@@ -44,6 +47,10 @@ export interface Data {
   tilesFor: (ring: Ring) => Promise<Tiles>;
   /** Load the totals of the regions that a line passes through. */
   gridsOn: (line: Ring) => Promise<Grid[]>;
+  /** The totals of every region that a ring may reach. Only for rings a few regions wide. */
+  gridsNear: (ring: Ring) => Promise<Grid[]>;
+  /** Roughly where everyone in the data lives. */
+  overview: () => Promise<Place[]>;
   /** The totals of every region. */
   everyGrid: () => Promise<Grid[]>;
   loadTile: LoadTile;
@@ -54,7 +61,7 @@ const KEPT_FILES = 300;
 
 /** Open a set of data files, given a way to read them. */
 export async function openData(readFile: ReadFile): Promise<Data> {
-  const { version, regions, tiles } = JSON.parse(new TextDecoder().decode(await readFile("manifest.json"))) as Manifest;
+  const { version, regions, tiles, overview } = JSON.parse(new TextDecoder().decode(await readFile("manifest.json"))) as Manifest;
   if (typeof version !== "string" || !Array.isArray(regions?.keys) || regions.keys.length !== regions.people?.length) {
     throw new Error("The data manifest is damaged");
   }
@@ -76,6 +83,7 @@ export async function openData(readFile: ReadFile): Promise<Data> {
   };
   const load = (places: Iterable<{ x: number; y: number }>) =>
     Promise.all([...places].map(({ x, y }) => gridOf(y * 2 ** regions.zoom + x)));
+  let places: Promise<Place[]> | undefined;
   return {
     version,
     async tilesFor(ring) {
@@ -88,6 +96,21 @@ export async function openData(readFile: ReadFile): Promise<Data> {
       };
     },
     gridsOn: (line) => load(peopledTiles(line, outer).map(([x, y]) => ({ x, y }))),
+    gridsNear(ring) {
+      const [left, top, right, bottom] = boundsOf(ring).map((v) => Math.floor((v / GRID_SIZE) * 2 ** regions.zoom)) as [number, number, number, number];
+      const near = regions.keys
+        .map((key) => ({ x: key % 2 ** regions.zoom, y: Math.floor(key / 2 ** regions.zoom) }))
+        .filter(({ x, y }) => x >= left && x <= right && y >= top && y <= bottom);
+      return load(near);
+    },
+    async overview() {
+      if (!overview) return [];
+      places ??= readFile(overview).then(readOverview);
+      return places.catch((error: unknown) => {
+        places = undefined; // Let the next shape try again.
+        throw error;
+      });
+    },
     everyGrid: () => Promise.all(regions.keys.map(gridOf)),
     loadTile: tileLoader(tiles, firstIds, readFile),
   };

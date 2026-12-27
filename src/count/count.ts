@@ -281,6 +281,18 @@ export function lineTouchesBox(edges: number[], left: number, top: number, right
   return false;
 }
 
+/** The box around a ring. */
+export function boundsOf(ring: Ring): [left: number, top: number, right: number, bottom: number] {
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < ring.length; i += 2) {
+    left = Math.min(left, ring[i]!);
+    right = Math.max(right, ring[i]!);
+    top = Math.min(top, ring[i + 1]!);
+    bottom = Math.max(bottom, ring[i + 1]!);
+  }
+  return [left, top, right, bottom];
+}
+
 /** Whether a ring goes round the whole world, so that some places would count twice. */
 export function isWiderThanWorld(ring: Ring): boolean {
   let west = Infinity;
