@@ -3,6 +3,7 @@ import type { Point } from "./circle";
 import { DATA_URL, WORLD_URL } from "./config";
 import { toGrid } from "./count/count";
 import CountWorker from "./count/worker?worker&inline";
+import type { Dots } from "./count/dots";
 import type { Reply, Request } from "./count/worker";
 import { nearUS } from "./region";
 import type { Counts } from "./result";
@@ -14,7 +15,7 @@ export function edges(outline: Point[]): [number, number, number, number] {
   return [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)];
 }
 
-const waiting = new Map<number, { resolve(counts: Counts): void; reject(error: Error): void }>();
+const waiting = new Map<number, { resolve(found: Counts | Dots): void; reject(error: Error): void }>();
 let last = 0;
 let worker: Worker | undefined;
 
@@ -24,7 +25,7 @@ function send(request: Request): void {
     worker.addEventListener("message", ({ data }: MessageEvent<Reply>) => {
       const asked = waiting.get(data.id);
       waiting.delete(data.id);
-      if ("counts" in data) asked?.resolve(data.counts);
+      if ("found" in data) asked?.resolve(data.found);
       else asked?.reject(new Error(data.error));
     });
     worker.addEventListener("error", (event) => {
@@ -56,12 +57,19 @@ export function findPeople(outline: Point[]): Promise<Counts> {
     early.delete(key);
     return found;
   }
+  return ask("count", outline) as Promise<Counts>;
+}
+
+function ask(type: "count" | "dots", outline: Point[]): Promise<Counts | Dots> {
   return new Promise((resolve, reject) => {
     const id = ++last;
     waiting.set(id, { resolve, reject });
-    send({ type: "count", id, ...place(outline) });
+    send({ type, id, ...place(outline) });
   });
 }
+
+/** Find where the people in an outline live. Small shapes get no dots. */
+export const findDots = (outline: Point[]) => ask("dots", outline) as Promise<Dots>;
 
 /** Start counting an outline that `findPeople` will be asked about later. */
 export function findEarly(outline: Point[]): Promise<Counts> {

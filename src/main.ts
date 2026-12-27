@@ -1,14 +1,15 @@
 import type { Feature } from "geojson";
-import { Map, NavigationControl, setWorkerUrl, type GeoJSONSource } from "maplibre-gl";
+import { Map, NavigationControl, setWorkerUrl, type ExpressionSpecification, type GeoJSONSource } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { COLORS, overlapNote, sideBySide } from "./areas";
 import { boxBetween } from "./box";
 import type { Point, Unit } from "./circle";
-import { edges, findPeople, loadTiles, prepare } from "./client";
+import { edges, findDots, findPeople, loadTiles, prepare } from "./client";
 import { BASE_STYLE_URL, DATA_SET, WORLD_URL } from "./config";
 import { compare } from "./compare";
 import { signedArea } from "./count/area";
 import { GRID_SIZE, isWiderThanWorld, toGrid, toOutline } from "./count/count";
+import type { Dots } from "./count/dots";
 import { COUNTED, EXAMPLES, type Example } from "./examples";
 import { drawLine, drawMoving, drawSized, growCircle, LINE_WIDTH } from "./draw";
 import { createHandle } from "./handle";
@@ -151,6 +152,8 @@ const [west, south, east, north] = bounds;
 
 /** How often to start loading tiles while a line is drawn. Tiles asked for together share requests. */
 const EARLY_PAUSE = 200;
+/** How far the dot of a busy place reaches, compared with the width of the tiles that dots stand for. */
+const DOT_SIZE = 0.5;
 /** A finger that rests for this many milliseconds has slowed down. */
 const SLOW = 80;
 
@@ -254,6 +257,8 @@ function openMap(): void {
       versions: Counts["versions"];
     };
     failed?: boolean;
+    /** Where the people in it live, once that is known. */
+    dots?: Dots;
   }
   let entries: Entry[] = [];
   let chosen: Entry | undefined; // The area picked from the list when there are several.
@@ -290,6 +295,36 @@ function openMap(): void {
       return entries.length > 1 ? [area, label] : [area];
     });
     map.getSource<GeoJSONSource>("shape")!.setData({ type: "FeatureCollection", features });
+    drawDots();
+  };
+
+  const drawDots = () => {
+    const features = entries.filter((entry) => entry !== held).flatMap(({ dots, slot }): Feature[] => {
+      if (!dots) return [];
+      // Compare with a busy place, not the busiest, or one huge city would shrink all the others.
+      const sorted = dots.dots.map(({ people }) => people).sort((a, b) => a - b);
+      const busy = sorted[Math.floor(sorted.length * 0.95)]!;
+      return dots.dots.map(({ at, people }) => ({
+        type: "Feature",
+        // The area of a dot shows its people. The radius is in pixels at zoom 0, where the world is 512 wide.
+        properties: { color: COLORS[slot]!, radius: (DOT_SIZE * Math.min(1.5, Math.sqrt(people / busy)) * 512) / 2 ** dots.zoom },
+        geometry: { type: "Point", coordinates: at },
+      }));
+    });
+    map.getSource<GeoJSONSource>("dots")!.setData({ type: "FeatureCollection", features });
+  };
+
+  /** Show where the people in an area live. */
+  const addDots = async (entry: Entry) => {
+    const { outline } = entry;
+    try {
+      const dots = await findDots(outline);
+      if (!entries.includes(entry) || entry.outline !== outline) return;
+      entry.dots = dots;
+      drawDots();
+    } catch (error) {
+      console.error(error); // The number is what matters, so don't bother anyone.
+    }
   };
 
   /** List the areas with their numbers. */
@@ -522,6 +557,7 @@ function openMap(): void {
     const several = entries.length > 1;
     render(several ? sentences(`${nameOf(entry)}: ${entry.found?.title ?? "the count didn't finish"}`) : undefined);
     if (several) status.textContent += ` ${sentences(headline.textContent!, note.textContent!)}`;
+    if (entry.found) void addDots(entry);
   };
 
   /**
@@ -684,6 +720,7 @@ function openMap(): void {
     for (const [i, entry] of place(readLink(link)!).entries()) {
       entry.found = toFound(COUNTED[link]![i]!, entry.outline);
       if (line) entry.found!.comparison = line;
+      void addDots(entry);
     }
     linkVersion = undefined;
     drawAreas();
@@ -945,6 +982,27 @@ function openMap(): void {
       tolerance: 0, // Don't simplify, or circles get corners.
       ...(WORLD_URL && { attribution: WORLD_CREDIT }),
     });
+    map.addSource("dots", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    const zooms = Array.from({ length: 23 }, (_, zoom) => zoom);
+    map.addLayer(
+      {
+        id: "dots",
+        type: "circle",
+        source: "dots",
+        paint: {
+          "circle-color": ["get", "color"],
+          "circle-opacity": 0.6,
+          // Dots grow with the map, but the smallest stay visible and none hides a whole town.
+          "circle-radius": [
+            "interpolate",
+            ["exponential", 2],
+            ["zoom"],
+            ...zooms.flatMap((zoom) => [zoom, ["min", 14, ["max", 1, ["*", ["get", "radius"], 2 ** zoom]]]]),
+          ] as unknown as ExpressionSpecification,
+        },
+      },
+      map.getStyle().layers.find(({ type }) => type === "symbol")?.id, // Under the names of places.
+    );
     map.addLayer({
       id: "shape-fill",
       type: "fill",

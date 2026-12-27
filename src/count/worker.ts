@@ -6,6 +6,7 @@ import { hasEstimate, type Counts } from "../result";
 import { TileCache } from "./cache";
 import { countAnywhere, peopledTiles, ringPerWorld, type Count } from "./count";
 import { openData, webFiles, type Data } from "./data";
+import { findDots, type Dots } from "./dots";
 import { Refused } from "./download";
 import { countWorld } from "./world";
 
@@ -18,11 +19,13 @@ export type Request =
   /** Where the data is. This comes first. */
   | { type: "start"; us: string; world: string | undefined }
   | ({ type: "count"; id: number } & Place)
+  /** Find where the people in a ring are. */
+  | ({ type: "dots"; id: number } & Place)
   /** Get ready for a shape somewhere here. */
   | ({ type: "prepare" } & Place)
   /** Load the tiles that a line touches, unless it is a long one. `isNew` is for its first part. */
   | ({ type: "load"; isNew: boolean } & Place);
-export type Reply = { id: number; counts: Counts } | { id: number; error: string };
+export type Reply = { id: number; found: Counts | Dots } | { id: number; error: string };
 
 const NOBODY: Count = { population: 0, low: 0, high: 0, tilesLoaded: 0, tilesApproximated: 0 };
 
@@ -103,7 +106,15 @@ addEventListener("message", ({ data: request }: MessageEvent<Request>) => {
         return count(request);
       })
       .then(
-        (counts) => postMessage({ id, counts } satisfies Reply),
+        (found) => postMessage({ id, found } satisfies Reply),
+        (error: unknown) => postMessage({ id, error: String(error) } satisfies Reply),
+      );
+  } else if (request.type === "dots") {
+    const { id, ring } = request;
+    setsFor(request)
+      .then((sets) => findDots(ring, sets))
+      .then(
+        (found) => postMessage({ id, found } satisfies Reply),
         (error: unknown) => postMessage({ id, error: String(error) } satisfies Reply),
       );
   } else {

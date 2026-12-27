@@ -6,6 +6,7 @@ A quick last step that only reads what prepare.py saved in data/prepared/, so th
 change without working through the blocks again. Writes to public/data/<us or state>/:
   manifest.json         names the other files, and says which tiles are in which file
   totals-<hash>/        how many people are in each tile, see write_totals
+  overview.<hash>.bin   roughly where people are, see write_overview
   tiles-<hash>/         the tiles, in small files of neighbors, see write_packs
   _headers              how Cloudflare should serve these files
 
@@ -35,6 +36,7 @@ from outlines import SHARES, encode_tile, whole_shares
 PACK = 6_200  # Put about this many bytes of tiles in a file. Smaller files mean smaller downloads.
 MAX_FILES = 19_990  # Cloudflare's free plan serves up to 20,000 files.
 REGION_ZOOM = 6  # Totals come in a file for each tile of this zoom.
+OVERVIEW_ZOOM = 9
 HASH = 10  # Letters of a file's SHA-256 to put in its name.
 
 # How Cloudflare should serve the files. Only the manifest keeps its name when the data changes.
@@ -44,6 +46,8 @@ HEADERS = """/*
 /manifest.json
   Cache-Control: public, max-age=60
 /totals*
+  Cache-Control: public, max-age=31536000, immutable
+/overview*
   Cache-Control: public, max-age=31536000, immutable
 /tiles-*
   Cache-Control: public, max-age=31536000, immutable
@@ -102,6 +106,30 @@ def write_totals(folder, tx, ty, people, unit=1000):
     print(f"totals {sum(map(len, files.values())) / 1e3:.0f} kB in {len(files)} files, largest {big:.0f} kB")
     print(f"population in tile totals: {people.sum() / unit:,.3f}")
     return {"folder": name, "zoom": REGION_ZOOM, "unit": unit, "keys": list(files), "people": sums}
+
+
+def write_overview(folder, tx, ty, people):
+    """Write roughly where people are, in tiles of zoom OVERVIEW_ZOOM, for the dots in big shapes.
+
+    A gzipped file. Inside: the number of tiles n, then n gaps between tile keys as in the totals.
+    Then come n bytes with 8 * log2 of the people, and n bytes with the middle of those people in
+    the tile: 16ths of its width * 16 + 16ths of its height.
+    """
+    side = 2 ** (LEAF - OVERVIEW_ZOOM)
+    key, cell = np.unique((ty // side).astype(np.int64) * 2**OVERVIEW_ZOOM + tx // side, return_inverse=True)
+    total = np.bincount(cell, people)
+    across, down = (
+        np.bincount(cell, people * (t % side + 0.5)) / np.maximum(total, 1e-9) / side for t in (tx, ty)
+    )
+    some = total >= 0.5
+    middle = np.floor(across[some] * 16) * 16 + np.floor(down[some] * 16)
+    data = np.array([np.count_nonzero(some)], "<u4").tobytes() + bytes_in_planes(np.diff(key[some], prepend=0))
+    data += np.rint(8 * np.log2(np.maximum(total[some], 1))).astype(np.uint8).tobytes()
+    data = gzip.compress(data + middle.astype(np.uint8).tobytes(), 9, mtime=0)
+    name = f"overview.{hashlib.sha256(data).hexdigest()[:HASH]}.bin"
+    (folder / name).write_bytes(data)
+    print(f"overview {len(data) / 1e3:.0f} kB")
+    return name
 
 
 def load_pieces(states):
@@ -183,7 +211,7 @@ def write_packs(folder, ids, tiles, size):
     return files, b"".join(hashes), sizes
 
 
-def finish(folder, written, regions):
+def finish(folder, written, regions, overview):
     """Write the manifest and the web headers.
 
     The version is of what is in the tiles, so packing them in other files doesn't change it.
@@ -191,7 +219,7 @@ def finish(folder, written, regions):
     """
     files, hashes, sizes = zip(*written)
     files = [f for part in files for f in part]
-    count = len(files) + len(regions["keys"])
+    count = len(files) + len(regions["keys"]) + 1
     assert count <= MAX_FILES, f"{count:,} files are too many"
     version = hashlib.sha256(b"".join(hashes)).hexdigest()[:HASH]
     every = "".join(f"{first} {digest} " for first, digest in files)
@@ -200,7 +228,7 @@ def finish(folder, written, regions):
     first_ids = bytes_in_planes(np.diff([first for first, _ in files], prepend=0))
     packed = base64.b64encode(zlib.compress(first_ids, 9)).decode()
     tiles_about = {"folder": tiles, "firstIds": packed}
-    manifest = {"version": version, "regions": regions, "tiles": tiles_about}
+    manifest = {"version": version, "regions": regions, "overview": overview, "tiles": tiles_about}
     (folder / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")) + "\n")
     (folder / "_headers").write_text(HEADERS)
     sizes = np.concatenate(sizes)
@@ -246,6 +274,7 @@ def package(states, name):
     tx, ty, ids, tile = group_tiles(pieces)
     people = np.bincount(tile, pieces["population"] * shares / SHARES)
     regions = write_totals(folder, tx, ty, people)
+    overview = write_overview(folder, tx, ty, people)
 
     # Share the work out by the size of the shapes.
     filled = np.cumsum(np.bincount(tile, pieces["size"]))
@@ -255,7 +284,7 @@ def package(states, name):
     jobs = [(states, folder, int(g[0]), int(g[-1])) for g in groups]
     with ProcessPoolExecutor(3) as pool:
         written = list(pool.map(write_tiles, *zip(*jobs)))
-    finish(folder, written, regions)
+    finish(folder, written, regions, overview)
 
     low, high = np.full(len(ids), len(states)), np.zeros(len(ids), int)
     np.minimum.at(low, tile, state)
