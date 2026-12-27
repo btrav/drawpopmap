@@ -13,18 +13,21 @@ npm install
 npm run dev
 ```
 
-Counting needs Colorado's population data, which isn't in the repo. See [Prepare the data](#prepare-the-data).
+This uses the live site's population data, so you don't need to build any.
 
-`npm run check` runs the type check, tests and build, the same as the automated checks on pull requests.
+`npm run check` runs the type check, tests and build, the same as the automated checks on pull requests. The tests count real shapes in Washington, DC, from the files in `src/count/sample/`.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says where things are and how to send a change.
 
 ## Prepare the data
 
-`npm run dev` uses Colorado (state 08), which is quick to build:
+You only need this to change the data. Colorado (state 08) is quick to build:
 
 ```sh
 pip install -r pipeline/requirements.txt
 python pipeline/download.py 08  # gets the Census block and water files
 python pipeline/prepare.py 08   # builds the map data and checks it against the official counts
+VITE_DATA=08 npm run dev        # shows it on the map
 ```
 
 Use `us` instead of `08` for the 50 states, DC and Puerto Rico. That downloads 11 GB, needs about 15 GB of disk and 6 GB of free memory, and takes about 10 minutes to prepare on 4 cores. If a step stops, run it again and it carries on.
@@ -45,13 +48,13 @@ npm run trial 08                # compares the browser counter with those
 
 ### The rest of the world
 
-`python pipeline/world.py` downloads the [GHS-POP](https://registry.opendata.aws/ghs-pop/) world population grid for 2020 (6 GB) and packs it into `public/data/world/` in about 5 minutes. It leaves out the 50 states, DC and Puerto Rico, along the Census Bureau's own outline, so shapes across the border count each side once. It checks that every other country keeps its total. `npm run audit:world` then reads every tile back. After either data set changes, `npm run examples` counts the first screen's examples again. To see the result on the map, start the site with `VITE_WORLD=1 npm run dev`.
+`python pipeline/world.py` downloads the [GHS-POP](https://registry.opendata.aws/ghs-pop/) world population grid for 2020 (6 GB) and packs it into `public/data/world/` in about 5 minutes. It leaves out the 50 states, DC and Puerto Rico, along the Census Bureau's own outline, so shapes across the border count each side once. It checks that every other country keeps its total. `npm run audit:world` then reads every tile back. After either data set changes, `npm run examples` counts the first screen's examples again. To see the result on the map, start the site with `VITE_DATA=all npm run dev`.
 
 These are estimates, made by spreading census totals over buildings seen by satellite. They are much less exact than US block counts, above all for small areas.
 
 ## Publishing
 
-`.github/workflows/publish.yml` publishes the site to GitHub Pages after every change to `main`.
+`.github/workflows/publish.yml` publishes the site to GitHub Pages after every change to `main`. To undo a bad change, revert it on `main`.
 
 The data is too big for GitHub Pages, so two Cloudflare Workers serve it as plain files: `drawpopmap-us` and `drawpopmap-world`, each at that name on `benjamintravis.com`. They run no code, so [requests are free and unlimited](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/), even on the Workers Free plan. That plan allows 20,000 files in each, which is why the pipeline packs neighboring tiles together. To publish new data, use the settings in [`worker/`](worker/):
 
@@ -59,6 +62,20 @@ The data is too big for GitHub Pages, so two Cloudflare Workers serve it as plai
 npx wrangler deploy --config worker/us.jsonc
 npx wrangler deploy --config worker/world.jsonc
 ```
+
+To undo that, choose an earlier version under Deployments in the Worker's Cloudflare page. If the format of the files changed too, put back the site and the data together.
+
+## Once a year
+
+The Census Bureau publishes new estimates for July of the year before, usually in May for cities. To move from 2025 to 2026:
+
+1. Change `2025` to `2026` in `ESTIMATES` in `pipeline/download.py` and in the file names there and in `pipeline/estimate.py`. Check that the columns still have the same names.
+2. Run `download.py --official --estimates` and then `estimate.py`. It stops if fewer than 98% of cities with unchanged borders are within 0.5% of their own estimate. Compare the national total it prints with the Census Bureau's. It should be the 50 states and DC plus Puerto Rico.
+3. Run `package.py us`, then `npm run audit us`, which adds up every tile for both years.
+4. Run `python pipeline/sample.py` and `npm run examples`, and change "July 2025" in `src/result.ts`, its test, `src/count/accuracy.test.ts` and `how-we-count.html`.
+5. Run `npm run check`, look at a few shapes with `VITE_DATA=all npm run dev`, then publish the data and the site together.
+
+The 2020 counts stay until the 2030 Census. If the Census Bureau or the European Commission replaces a file, the download stops, because the file no longer matches `pipeline/sources.csv`.
 
 ## Licence and credits
 
