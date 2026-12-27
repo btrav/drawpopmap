@@ -3,7 +3,7 @@ import { Map, NavigationControl, setWorkerUrl, type ExpressionSpecification, typ
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { COLORS, overlapNote, sideBySide } from "./areas";
 import { boxBetween } from "./box";
-import type { Point, Unit } from "./circle";
+import { circleOutline, type Point, type Unit } from "./circle";
 import { edges, findDots, findPeople, loadTiles, prepare } from "./client";
 import { BASE_STYLE_URL, DATA_SET, WORLD_URL } from "./config";
 import { compare } from "./compare";
@@ -13,6 +13,7 @@ import type { Dots } from "./count/dots";
 import { COUNTED, EXAMPLES, type Example } from "./examples";
 import { describeArea } from "./ground";
 import { makePicture } from "./picture";
+import { searchBox } from "./search-box";
 import { drawLine, drawMoving, drawSized, growCircle, LINE_WIDTH } from "./draw";
 import { createHandle } from "./handle";
 import { MAX_SHAPES, readLink, tidyName, tidyRing, tidySized, writeLink } from "./link";
@@ -1005,6 +1006,16 @@ function openMap(): void {
     const corners = link?.shapes.flatMap((shape) => outlineOf(shape)!);
     if (corners) map.jumpTo(map.cameraForBounds(edges(corners), { padding: firstPadding(), maxZoom: 17 })!);
     openLink(link);
+  });
+
+  searchBox(({ view }) => {
+    if (introOpen) {
+      closeIntro();
+      render();
+    }
+    const box =
+      "box" in view ? view.box : edges(circleOutline({ center: view.center, radius: view.km, unit: "km" }) ?? [view.center]);
+    map.fitBounds(box, { padding: firstPadding(), maxZoom: 14 });
   });
 
   clearButton.addEventListener("click", () => (drawing ? cancelDrawing() : reset()));

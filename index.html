@@ -22,6 +22,15 @@
   </head>
   <body>
     <main id="map" aria-label="World map"></main>
+    <search id="search">
+      <button id="search-open" type="button" aria-label="Search for a place" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" /><path d="m15 15 5.5 5.5" /></svg>
+      </button>
+      <form id="search-form" hidden>
+        <input id="search-input" type="search" aria-label="Search for a place" placeholder="City, state or country" autocomplete="off" enterkeyhint="search" />
+        <ul id="search-list"></ul>
+      </form>
+    </search>
     <section id="panel">
       <div id="result">
         <p id="headline">How many people live there?</p>
