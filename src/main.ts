@@ -11,6 +11,7 @@ import { signedArea } from "./count/area";
 import { GRID_SIZE, isWiderThanWorld, toGrid, toOutline } from "./count/count";
 import type { Dots } from "./count/dots";
 import { COUNTED, EXAMPLES, type Example } from "./examples";
+import { describeArea } from "./ground";
 import { drawLine, drawMoving, drawSized, growCircle, LINE_WIDTH } from "./draw";
 import { createHandle } from "./handle";
 import { MAX_SHAPES, readLink, tidyName, tidyRing, tidySized, writeLink } from "./link";
@@ -428,7 +429,7 @@ function openMap(): void {
       const { found } = chosen!;
       if (hasFailed) show({ title: "The count didn't finish", brief: failure, buttons: [retryButton] }, spoken);
       else if (!found) show({ title: "Counting…" }, spoken);
-      else show({ ...found, note: sentences(...notes), buttons: [shareButton, compareButton, copyButton, moreButton] }, spoken);
+      else show({ ...found, lines: detailsOf(chosen!), note: sentences(...notes), buttons: [shareButton, compareButton, copyButton, moreButton] }, spoken);
       return;
     }
     listAreas();
@@ -443,7 +444,7 @@ function openMap(): void {
         title: (isCounted && sideBySide(areas)) || "",
         comparison: chosen?.found?.comparison,
         lines: [
-          ...(chosen?.found?.lines ?? []),
+          ...(chosen ? detailsOf(chosen) : []),
           ...(overlapNote(areas) ? ["People where areas overlap are counted in each of them."] : []),
         ],
         note: sentences(overlapNote(areas), ...notes, hasFailed ? failure : ""),
@@ -530,6 +531,13 @@ function openMap(): void {
     const all = entries.map(({ outline }) => outline);
     const fit = all.every((outline) => span(outline) > span(all.flat()) / 8);
     bringIntoView(fit ? all : [entry.outline], true);
+  };
+
+  /** What is behind the Details button. */
+  const detailsOf = ({ shape, outline, found }: Entry): string[] => {
+    if (!found) return [];
+    const unit = "circle" in shape ? shape.circle.unit : "box" in shape ? shape.box.unit : (unitSelect.value as Unit);
+    return [describeArea(outline, unit, found.people, found.isEstimate), ...found.lines];
   };
 
   /** What to show for the people counted in an outline. */
