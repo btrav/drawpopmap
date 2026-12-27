@@ -12,6 +12,7 @@ import { GRID_SIZE, isWiderThanWorld, toGrid, toOutline } from "./count/count";
 import type { Dots } from "./count/dots";
 import { COUNTED, EXAMPLES, type Example } from "./examples";
 import { describeArea } from "./ground";
+import { makePicture } from "./picture";
 import { drawLine, drawMoving, drawSized, growCircle, LINE_WIDTH } from "./draw";
 import { createHandle } from "./handle";
 import { MAX_SHAPES, readLink, tidyName, tidyRing, tidySized, writeLink } from "./link";
@@ -56,6 +57,7 @@ const compareButton = find<HTMLButtonElement>("#compare");
 const copyButton = find<HTMLButtonElement>("#copy");
 const renameButton = find<HTMLButtonElement>("#rename");
 const removeButton = find<HTMLButtonElement>("#remove");
+const pictureButton = find<HTMLButtonElement>("#picture");
 const moreButton = find<HTMLButtonElement>("#more");
 const shared = find("#shared");
 const detail = find("#detail");
@@ -429,7 +431,7 @@ function openMap(): void {
       const { found } = chosen!;
       if (hasFailed) show({ title: "The count didn't finish", brief: failure, buttons: [retryButton] }, spoken);
       else if (!found) show({ title: "Counting…" }, spoken);
-      else show({ ...found, lines: detailsOf(chosen!), note: sentences(...notes), buttons: [shareButton, compareButton, copyButton, moreButton] }, spoken);
+      else show({ ...found, lines: detailsOf(chosen!), note: sentences(...notes), buttons: [shareButton, pictureButton, compareButton, copyButton, moreButton] }, spoken);
       return;
     }
     listAreas();
@@ -450,7 +452,7 @@ function openMap(): void {
         note: sentences(overlapNote(areas), ...notes, hasFailed ? failure : ""),
         buttons: [
           ...(hasFailed ? [retryButton] : []),
-          ...(isCounted && !chosen ? [shareButton] : []),
+          ...(isCounted && !chosen ? [shareButton, pictureButton] : []),
           ...(entries.length < MAX_SHAPES && !chosen ? [compareButton] : []),
           ...(chosen ? [renameButton, removeButton] : []),
           ...(chosen && entries.length < MAX_SHAPES ? [copyButton] : []),
@@ -944,6 +946,53 @@ function openMap(): void {
     }
     const copied = await navigator.clipboard.writeText(url).then(() => true, () => false);
     status.textContent = shared.textContent = copied ? "Link copied" : "Copy the link from the address bar";
+  });
+
+  pictureButton.addEventListener("click", async () => {
+    pictureButton.disabled = true;
+    status.textContent = shared.textContent = "Making the picture…";
+    let said = "";
+    try {
+      const several = entries.length > 1;
+      const { title, comparison } = entries[0]!.found!;
+      const blob = await makePicture(map.getStyle(), edges(entries.flatMap(({ outline }) => outline)), {
+        title: several ? headline.textContent! : title,
+        lines: several ? entries.map((entry) => `${nameOf(entry)}: ${entry.found!.title}`) : comparison ? [comparison] : [],
+        credit: `Map: OpenFreeMap © OpenMapTiles, data from OpenStreetMap. People: ${[
+          entries.some(({ found }) => found!.lines.some((line) => line.includes("2020 Census"))) && "2020 Census",
+          entries.some(({ found }) => found!.isEstimate) && "GHS-POP, European Commission, CC BY 4.0",
+        ]
+          .filter(Boolean)
+          .join(" and ")}`,
+      });
+      const file = new File([blob], "drawpopmap.png", { type: blob.type });
+      let isShared = false;
+      if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
+        isShared = await navigator.share({ files: [file] }).then(
+          () => true,
+          (error: Error) => {
+            // The browser stops allowing it a few seconds after the tap, so save the picture then.
+            if (error.name === "NotAllowedError") return false;
+            throw error;
+          },
+        );
+      }
+      if (!isShared) {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(file);
+        link.download = file.name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+        said = "Picture saved";
+      }
+    } catch (error) {
+      if ((error as Error).name !== "AbortError") { // They closed the menu.
+        console.error(error);
+        said = "The picture didn't work. Try again.";
+      }
+    }
+    pictureButton.disabled = false;
+    status.textContent = shared.textContent = said;
   });
 
   // A link opened in a tab that already has the map. Changes made by setLink don't come here.

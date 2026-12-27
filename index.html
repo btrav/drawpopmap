@@ -4,6 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Draw a shape or circle anywhere on a world map and see how many people live inside it." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://benjamintravis.com/drawpopmap/" />
+    <meta property="og:title" content="How many people live there?" />
+    <meta property="og:description" content="Draw a shape anywhere on Earth and see how many people live inside it." />
+    <meta property="og:image" content="https://benjamintravis.com/drawpopmap/preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A circle on a map around South and East Asia, with the text: Half of humanity" />
+    <meta name="twitter:card" content="summary_large_image" />
     <title>DrawPopMap: draw a shape, see how many people live there</title>
     <!-- Fetch the map style while the code loads. Must be the same address as BASE_STYLE_URL. -->
     <link rel="preload" href="https://tiles.openfreemap.org/styles/positron" as="fetch" crossorigin />
@@ -32,6 +41,7 @@
         <div id="actions" hidden>
           <button id="retry" type="button">Try again</button>
           <button id="share" type="button">Share</button>
+          <button id="picture" type="button">Picture</button>
           <button id="compare" type="button">Compare</button>
           <button id="copy" type="button">Clone</button>
           <button id="rename" type="button">Rename</button>
