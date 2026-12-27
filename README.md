@@ -27,7 +27,7 @@ python pipeline/download.py 08  # gets the Census block and water files
 python pipeline/prepare.py 08   # builds the map data and checks it against the official counts
 ```
 
-Use `us` instead of `08` for the 50 states and DC. That downloads 11 GB, needs about 15 GB of disk and 6 GB of free memory, and takes about 10 minutes to prepare on 4 cores. If a step stops, run it again and it carries on.
+Use `us` instead of `08` for the 50 states, DC and Puerto Rico. That downloads 11 GB, needs about 15 GB of disk and 6 GB of free memory, and takes about 10 minutes to prepare on 4 cores. If a step stops, run it again and it carries on.
 
 - `pipeline/sources.csv` lists the address, size and SHA-256 of every Census file used.
 - `pipeline/official_2020.csv` has the official count for every state and county, from the separate [redistricting files](https://www2.census.gov/programs-surveys/decennial/2020/data/01-Redistricting_File--PL_94-171/). `python pipeline/download.py --official` rebuilds it.
@@ -44,7 +44,7 @@ npm run trial 08                # compares the browser counter with those
 
 ### The rest of the world
 
-`python pipeline/world.py` downloads the [GHS-POP](https://registry.opendata.aws/ghs-pop/) world population grid for 2020 (6 GB) and packs it into `public/data/world/` in about 5 minutes. It leaves out the 50 states and DC, along the Census Bureau's own outline, so shapes across the border count each side once. It checks that every other country keeps its total. `npm run audit:world` then reads every tile back. After either data set changes, `npm run examples` counts the first screen's examples again. To see the result on the map, start the site with `VITE_WORLD=1 npm run dev`.
+`python pipeline/world.py` downloads the [GHS-POP](https://registry.opendata.aws/ghs-pop/) world population grid for 2020 (6 GB) and packs it into `public/data/world/` in about 5 minutes. It leaves out the 50 states, DC and Puerto Rico, along the Census Bureau's own outline, so shapes across the border count each side once. It checks that every other country keeps its total. `npm run audit:world` then reads every tile back. After either data set changes, `npm run examples` counts the first screen's examples again. To see the result on the map, start the site with `VITE_WORLD=1 npm run dev`.
 
 These are estimates, made by spreading census totals over buildings seen by satellite. They are much less exact than US block counts, above all for small areas.
 

@@ -29,7 +29,8 @@ test("US data is only wanted for shapes that may touch the US", () => {
   expect(nearUS([-105.2, 39.6, -104.8, 39.9])).toBe(true);
   expect(nearUS([-117.2, 32.4, -116.9, 32.7])).toBe(true);
   expect(nearUS([2, 48, 3, 49])).toBe(false);
-  expect(nearUS([-66.5, 18, -65.5, 18.6])).toBe(false); // Puerto Rico is in the world grid.
+  expect(nearUS([-66.5, 18, -65.5, 18.6])).toBe(true);
+  expect(nearUS([-65.1, 18.2, -64.6, 18.8])).toBe(false); // The Virgin Islands are in the world grid.
   expect(nearUS([100, 0, 140, 60])).toBe(false);
   // Around the globe, across the 180 degree line, and all the way round.
   expect(nearUS([254.8, 39.6, 255.2, 39.9])).toBe(true);

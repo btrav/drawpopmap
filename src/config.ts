@@ -14,7 +14,7 @@ const COLORADO: DataSet = {
   bounds: [-109.06, 36.99, -102.04, 41.01],
   onlyCounts: "Colorado",
 };
-/** The 50 states and DC. Opens on the lower 48; Alaska and Hawaii count too. */
+/** The 50 states, DC and Puerto Rico. Opens on the lower 48. */
 const COUNTRY: DataSet = { folder: "us", bounds: [-125, 24.4, -66.9, 49.4] };
 
 /** `npm run dev` uses Colorado, which is quick to build. The real site uses the whole country. */
