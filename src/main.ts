@@ -1,5 +1,5 @@
 import type { Feature } from "geojson";
-import { Map, NavigationControl, setWorkerUrl, type ExpressionSpecification, type GeoJSONSource } from "maplibre-gl";
+import { Map, NavigationControl, Popup, setWorkerUrl, type ExpressionSpecification, type GeoJSONSource } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { COLORS, overlapNote, sideBySide } from "./areas";
 import { boxBetween } from "./box";
@@ -19,7 +19,7 @@ import { createHandle } from "./handle";
 import { MAX_SHAPES, readLink, tidyName, tidyRing, tidySized, writeLink } from "./link";
 import { addPoints, moveOutline } from "./move";
 import { regionOf } from "./region";
-import { describe, hasEstimate, type Counts, type Result } from "./result";
+import { describe, describeDot, hasEstimate, type Counts, type Result } from "./result";
 import { centerOf, outlineOf, sizeOf, withCenter, type Shape, type Sized } from "./shape";
 
 // Without this, the production build leaves out the file that MapLibre loads tiles with.
@@ -158,6 +158,10 @@ const [west, south, east, north] = bounds;
 const EARLY_PAUSE = 200;
 /** How far the dot of a busy place reaches, compared with the width of the tiles that dots stand for. */
 const DOT_SIZE = 0.5;
+/** The smallest and biggest radius of a dot on screen, in pixels. */
+const DOT_RADIUS = [1, 14] as const;
+/** A tap this many pixels away from a dot still finds it. */
+const DOT_REACH = 14;
 /** A finger that rests for this many milliseconds has slowed down. */
 const SLOW = 80;
 
@@ -303,6 +307,7 @@ function openMap(): void {
   };
 
   const drawDots = () => {
+    closeDot();
     const features = entries.filter((entry) => entry !== held).flatMap(({ dots, slot }): Feature[] => {
       if (!dots) return [];
       // Compare with a busy place, not the busiest, or one huge city would shrink all the others.
@@ -311,11 +316,53 @@ function openMap(): void {
       return dots.dots.map(({ at, people }) => ({
         type: "Feature",
         // The area of a dot shows its people. The radius is in pixels at zoom 0, where the world is 512 wide.
-        properties: { color: COLORS[slot]!, radius: (DOT_SIZE * Math.min(1.5, Math.sqrt(people / busy)) * 512) / 2 ** dots.zoom },
+        properties: { color: COLORS[slot]!, people, zoom: dots.zoom, isRough: dots.isRough, lng: at[0], lat: at[1], radius: (DOT_SIZE * Math.min(1.5, Math.sqrt(people / busy)) * 512) / 2 ** dots.zoom },
         geometry: { type: "Point", coordinates: at },
       }));
     });
     map.getSource<GeoJSONSource>("dots")!.setData({ type: "FeatureCollection", features });
+  };
+
+  /** Says how many people a dot stands for. */
+  const dotTip = new Popup({ closeButton: false, closeOnClick: false, focusAfterOpen: false, className: "dot-tip", offset: 10 });
+  const closeDot = () => {
+    if (!dotTip.isOpen()) return;
+    dotTip.remove();
+    map.getSource<GeoJSONSource>("square")!.setData({ type: "FeatureCollection", features: [] });
+  };
+
+  /** The dot at or near a spot on the screen. */
+  const dotAt = ({ x, y }: { x: number; y: number }) => {
+    const reach = DOT_RADIUS[1] + DOT_REACH;
+    const near = map.queryRenderedFeatures([[x - reach, y - reach], [x + reach, y + reach]], { layers: ["dots"] });
+    let best: { lng: number; lat: number; people: number; zoom: number; isRough: boolean; color: string } | undefined;
+    let least = DOT_REACH;
+    for (const { properties } of near) {
+      const { lng, lat, radius } = properties as { lng: number; lat: number; radius: number };
+      // The map can be scrolled round the globe, so look at the copy that is under the finger.
+      const turns = Math.round((map.unproject([x, y]).lng - lng) / 360);
+      const at = map.project([lng + turns * 360, lat]);
+      const shown = Math.min(DOT_RADIUS[1], Math.max(DOT_RADIUS[0], radius * 2 ** map.getZoom()));
+      const away = Math.hypot(at.x - x, at.y - y) - shown;
+      if (away >= least) continue;
+      least = away;
+      best = { ...(properties as NonNullable<typeof best>), lng: lng + turns * 360 };
+    }
+    return best;
+  };
+
+  /** Show the number of a dot, and outline the square whose people it stands for. */
+  const openDot = ({ lng, lat, people, zoom, isRough, color }: NonNullable<ReturnType<typeof dotAt>>) => {
+    const size = GRID_SIZE / 2 ** zoom;
+    const [left, top] = toGrid(lng, lat).map((n) => Math.floor(n / size) * size) as [number, number];
+    const corners = toOutline([left, top, left + size, top, left + size, top + size, left, top + size]);
+    map.getSource<GeoJSONSource>("square")!.setData({
+      type: "Feature",
+      properties: { color },
+      geometry: { type: "Polygon", coordinates: [[...corners, corners[0]!]] },
+    });
+    status.textContent = describeDot(people, isRough);
+    dotTip.setText(status.textContent).setLngLat([lng, lat]).addTo(map);
   };
 
   /** Show where the people in an area live. */
@@ -778,6 +825,7 @@ function openMap(): void {
   /** Get ready for a drawing, and return its color. */
   const startDrawing = (tool: Tool, title: string, brief: string): string => {
     stopDrawing?.();
+    closeDot();
     drawing = tool;
     handle.hide();
     panel.classList.add("drawing");
@@ -951,6 +999,7 @@ function openMap(): void {
 
   pictureButton.addEventListener("click", async () => {
     pictureButton.disabled = true;
+    closeDot();
     status.textContent = shared.textContent = "Making the picture…";
     let said = "";
     try {
@@ -1065,7 +1114,7 @@ function openMap(): void {
             "interpolate",
             ["exponential", 2],
             ["zoom"],
-            ...zooms.flatMap((zoom) => [zoom, ["min", 14, ["max", 1, ["*", ["get", "radius"], 2 ** zoom]]]]),
+            ...zooms.flatMap((zoom) => [zoom, ["min", DOT_RADIUS[1], ["max", DOT_RADIUS[0], ["*", ["get", "radius"], 2 ** zoom]]]]),
           ] as unknown as ExpressionSpecification,
         },
       },
@@ -1085,6 +1134,21 @@ function openMap(): void {
       filter: ["==", ["geometry-type"], "Polygon"],
       layout: { "line-join": "round", "line-cap": "round" },
       paint: { "line-color": ["get", "color"], "line-width": LINE_WIDTH },
+    });
+    map.addSource("square", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    map.addLayer({
+      id: "square",
+      type: "line",
+      source: "square",
+      paint: { "line-color": ["get", "color"], "line-width": 1.5 },
+    });
+    map.on("click", ({ point }) => {
+      closeDot();
+      const dot = dotAt(point);
+      if (dot) openDot(dot);
+    });
+    map.on("mousemove", ({ point }) => {
+      map.getCanvas().style.cursor = dotAt(point) ? "pointer" : "";
     });
     map.addLayer({
       id: "shape-name",

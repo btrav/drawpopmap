@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { describe } from "./result";
+import { describe, describeDot } from "./result";
 
 const us = (population: number, low = population, high = population, later = 0) => ({
   population,
@@ -64,4 +64,12 @@ test("the July 2025 estimate is labelled, and only for the US", () => {
   expect(lines(1000.2)[1]).toBe("July 2025 estimate: 1,000.");
   expect(lines(1034, 5000)[1]).toBe("July 2025 estimate for the US part: 1,034, up 3.4%.");
   expect(lines(0)).toHaveLength(1);
+});
+
+test("a dot says how many people it stands for, with two digits if it is rough", () => {
+  expect(describeDot(12_345.6, false)).toBe("12,346 people");
+  expect(describeDot(12_345.6, true)).toBe("12,000 people");
+  expect(describeDot(99_700, true)).toBe("100,000 people");
+  expect(describeDot(7.4, true)).toBe("7 people");
+  expect(describeDot(0.2, false)).toBe("1 person");
 });
