@@ -108,7 +108,7 @@ test("several shapes come back in order", () => {
 
 test("links made before shapes could be compared still work", () => {
   const circle = { center: [-104.99, 39.74], radius: 10, unit: "miles" };
-  expect(readLink("#c=-104.99,39.74,10miles&v=6db3d52f8b")).toMatchObject({ shapes: [{ circle }], version: "c235956f9a" });
+  expect(readLink("#c=-104.99,39.74,10miles&v=6db3d52f8b")).toMatchObject({ shapes: [{ circle }], version: "5463d54717" });
 });
 
 test("the longest drawn shapes still fit four to a link", () => {
@@ -133,7 +133,7 @@ test("names stay with their shapes, as short plain text", () => {
 
 test("a link made before the data was repacked still names the same data", () => {
   const link = "#c=-105,39.7,10km&v=6db3d52f8b-6a5ab34a0f";
-  expect(readLink(link)?.version).toBe("c235956f9a-5b20f9a2ed");
+  expect(readLink(link)?.version).toBe("5463d54717-726d814db5");
 });
 
 test("boxes come back exactly, and damaged ones are refused", () => {

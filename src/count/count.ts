@@ -4,6 +4,8 @@ import { clipToSquare, contains, sharedArea, signedArea, type Ring } from "./are
 
 /** Data is stored on a grid this many units wide around the whole world (Web Mercator). */
 export const GRID_SIZE = 2 ** 24;
+/** The zoom of the tiles that hold the details. */
+export const ZOOM = 12;
 
 /** The tiles that have people, in order of `keys`. */
 export interface Grid {
@@ -20,6 +22,12 @@ export interface CutTile {
   people: number;
   /** The parts of the ring that may pass through the tile, as [ax, ay, bx, by, ...]. */
   edges: number[];
+}
+
+/** How a ring meets the tiles: the people in tiles fully inside, and the tiles on its line. */
+export interface Tiles {
+  inside: number;
+  cut: CutTile[];
 }
 
 export interface Count {
@@ -108,7 +116,7 @@ function crossingsAt(ring: Ring, y: number): number[] {
  * where the ring crosses the middle of each row once, then walk along the row: a tile is
  * inside when an odd number of crossings are still ahead of it.
  */
-export function classifyTiles(ring: Ring, grid: Grid): { inside: number; cut: CutTile[] } {
+export function classifyTiles(ring: Ring, grid: Grid): Tiles {
   const across = 2 ** grid.zoom;
   const size = GRID_SIZE / across;
   const onLine = tilesOnLine(ring, grid.zoom);
@@ -181,13 +189,12 @@ interface SplitBlock {
  */
 export async function countInside(
   ring: Ring,
-  grid: Grid,
+  tiles: Tiles,
   loadTile: LoadTile,
   maxTiles = Infinity,
 ): Promise<Count> {
-  const size = GRID_SIZE / 2 ** grid.zoom;
+  const size = GRID_SIZE / 2 ** ZOOM;
   const direction = Math.sign(signedArea(ring));
-  const tiles = classifyTiles(ring, grid);
   const cutTiles = tiles.cut.sort(byPeople);
   let population = tiles.inside;
   let below = 0;
@@ -312,13 +319,12 @@ export function ringPerWorld(ring: Ring): number[][] {
 /** Count a ring that may run past the edge of the world. */
 export async function countAnywhere(
   ring: Ring,
-  grid: Grid,
-  loadTile: LoadTile,
+  data: { tilesFor: (ring: Ring) => Promise<Tiles>; loadTile: LoadTile },
   maxTiles = Infinity,
 ): Promise<Count> {
   const total = { population: 0, low: 0, high: 0, tilesLoaded: 0, tilesApproximated: 0 };
   for (const moved of ringPerWorld(ring)) {
-    const part = await countInside(moved, grid, loadTile, maxTiles);
+    const part = await countInside(moved, await data.tilesFor(moved), data.loadTile, maxTiles);
     for (const key of Object.keys(total) as (keyof Count)[]) total[key] += part[key];
   }
   return total;

@@ -5,7 +5,7 @@ Usage: python pipeline/package.py us     (or a state code such as 08)
 A quick last step that only reads what prepare.py saved in data/prepared/, so the layout can
 change without working through the blocks again. Writes to public/data/<us or state>/:
   manifest.json         names the other files, and says which tiles are in which file
-  totals.<hash>.bin     how many people are in each tile, see encode_totals
+  totals-<hash>/        how many people are in each tile, see write_totals
   tiles-<hash>/         the tiles, in small files of neighbors, see write_packs
   _headers              how Cloudflare should serve these files
 
@@ -33,7 +33,8 @@ from pmtiles.tile import zxy_to_tileid
 from common import LEAF, SITE_DATA, TILE_SIZE, expand, official_counts, saved_folder
 
 PACK = 48_000  # Put about this many bytes of tiles in a file. Smaller files mean smaller downloads.
-MAX_FILES = 19_900  # Cloudflare's free plan serves up to 20,000 files.
+MAX_FILES = 19_990  # Cloudflare's free plan serves up to 20,000 files.
+REGION_ZOOM = 6  # Totals come in a file for each tile of this zoom.
 HASH = 10  # Letters of a file's SHA-256 to put in its name.
 
 # How Cloudflare should serve the files. Only the manifest keeps its name when the data changes.
@@ -90,22 +91,42 @@ def encode_tile(features, extent):
     return gzip.compress(field(3, layer), 9, mtime=0)
 
 
-def encode_totals(tx, ty, people, unit=1000):
-    """Tile totals as gzipped numbers, laid out to compress well.
+def write_totals(folder, tx, ty, people, unit=1000):
+    """Write how many people are in each tile, with a small file for each region.
 
-    Inside: the zoom, the number of tiles n, then n gaps between tile keys and n populations
-    times `unit`. The key is y * 4096 + x, in rising order. All are 4-byte whole numbers. The
-    gaps are stored as all their lowest bytes, then all second bytes and so on, and the
-    populations likewise.
+    A region is one tile of zoom REGION_ZOOM. Its file is named after its key, y * 64 + x. The
+    manifest gets every region's key and people, so that a file is only needed where the line of
+    a shape passes through the region.
+
+    A file is gzipped. Inside: the zoom, the number of tiles n, then n gaps between tile keys and
+    n populations times `unit`. The key is y * 4096 + x, in rising order. All are 4-byte whole
+    numbers. The gaps are stored as all their lowest bytes, then all second bytes and so on, and
+    the populations likewise.
     """
     key = ty.astype(np.int64) * 2**LEAF + tx
     order = np.argsort(key)
     # Round the running total, not each tile, so that rounding never adds up.
     people = np.diff(np.rint(np.cumsum(people[order]) * unit), prepend=0)
     assert people.max() < 2**32, "a tile has too many people to store"
-    head = np.array([LEAF, len(key)], "<u4").tobytes()
-    data = head + bytes_in_planes(np.diff(key[order], prepend=0)) + bytes_in_planes(people)
-    return gzip.compress(data, 9, mtime=0), people.sum() / unit
+    key, tx, ty = key[order], tx[order], ty[order]
+    down = LEAF - REGION_ZOOM
+    region = (ty >> down) * 2**REGION_ZOOM + (tx >> down)
+    files, sums = {}, []
+    for r in np.unique(region):
+        mine = region == r
+        head = np.array([LEAF, np.count_nonzero(mine)], "<u4").tobytes()
+        data = head + bytes_in_planes(np.diff(key[mine], prepend=0)) + bytes_in_planes(people[mine])
+        files[int(r)] = gzip.compress(data, 9, mtime=0)
+        sums.append(int(people[mine].sum()) / unit)
+    every = b"".join(b"%d " % r + hashlib.sha256(data).digest() for r, data in files.items())
+    name = f"totals-{hashlib.sha256(every).hexdigest()[:HASH]}"
+    (folder / name).mkdir()
+    for r, data in files.items():
+        (folder / name / f"{r}.bin").write_bytes(data)
+    big = max(map(len, files.values())) / 1e3
+    print(f"totals {sum(map(len, files.values())) / 1e3:.0f} kB in {len(files)} files, largest {big:.0f} kB")
+    print(f"population in tile totals: {people.sum() / unit:,.3f}")
+    return {"folder": name, "zoom": REGION_ZOOM, "unit": unit, "keys": list(files), "people": sums}
 
 
 def load_pieces(states):
@@ -177,23 +198,25 @@ def write_packs(folder, ids, tiles):
     return files, b"".join(hashes), sizes
 
 
-def finish(folder, written, totals_names, about):
+def finish(folder, written, regions):
     """Write the manifest and the web headers.
 
-    The version is of the people data, so packing the same tiles in other files doesn't change
-    it. The folder's name does change then, because browsers keep the files.
+    The version is of what is in the tiles, so packing them in other files doesn't change it.
+    The folder's name does change then, because browsers keep the files.
     """
     files, hashes, sizes = zip(*written)
     files = [f for part in files for f in part]
-    assert len(files) <= MAX_FILES, f"{len(files):,} tile files are too many"
-    version = hashlib.sha256("".join(totals_names).encode() + b"".join(hashes)).hexdigest()[:HASH]
+    count = len(files) + len(regions["keys"])
+    assert count <= MAX_FILES, f"{count:,} files are too many"
+    version = hashlib.sha256(b"".join(hashes)).hexdigest()[:HASH]
     every = "".join(f"{first} {digest} " for first, digest in files)
     tiles = f"tiles-{hashlib.sha256(every.encode()).hexdigest()[:HASH]}"
     (folder / "tiles").rename(folder / tiles)
     first_ids = bytes_in_planes(np.diff([first for first, _ in files], prepend=0))
     packed = base64.b64encode(zlib.compress(first_ids, 9)).decode()
-    manifest = {"version": version, **about, "tiles": {"folder": tiles, "firstIds": packed}}
-    (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    tiles_about = {"folder": tiles, "firstIds": packed}
+    manifest = {"version": version, "regions": regions, "tiles": tiles_about}
+    (folder / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")) + "\n")
     (folder / "_headers").write_text(HEADERS)
     sizes = np.concatenate(sizes)
     q = np.percentile(sizes, [50, 95, 100]) / 1000
@@ -235,9 +258,7 @@ def package(states, name):
 
     tx, ty, ids, tile = group_tiles(pieces)
     people = np.bincount(tile, pieces["population"] * pieces["share"])
-    totals, kept = encode_totals(tx, ty, people)
-    totals_name = f"totals.{hashlib.sha256(totals).hexdigest()[:HASH]}.bin"
-    (folder / totals_name).write_bytes(totals)
+    regions = write_totals(folder, tx, ty, people)
 
     # Share the work out by the size of the shapes.
     filled = np.cumsum(np.bincount(tile, pieces["size"]))
@@ -247,13 +268,13 @@ def package(states, name):
     jobs = [(states, folder, int(g[0]), int(g[-1])) for g in groups]
     with ProcessPoolExecutor(3) as pool:
         written = list(pool.map(write_tiles, *zip(*jobs)))
-    finish(folder, written, [totals_name], {"totals": totals_name})
+    finish(folder, written, regions)
 
     low, high = np.full(len(ids), len(states)), np.zeros(len(ids), int)
     np.minimum.at(low, tile, state)
     np.maximum.at(high, tile, state)
     print(f"{np.count_nonzero(low < high):,} tiles with more than one state")
-    print(f"population in tile totals: {kept:,.3f}; {time.time() - start:.0f} s")
+    print(f"{time.time() - start:.0f} s")
 
 
 def main():
