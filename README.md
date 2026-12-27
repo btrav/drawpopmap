@@ -61,4 +61,4 @@ npx wrangler deploy --config worker/world.jsonc
 
 ## Licence and credits
 
-Code: [MIT](LICENSE). Population: US Census Bureau, 2020 Census. World grid: GHS-POP R2023A, European Commission, Joint Research Centre, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), repacked. Background map: [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, data from [OpenStreetMap](https://www.openstreetmap.org/copyright).
+Code: [MIT](LICENSE). Population: US Census Bureau, 2020 Census. World grid: GHS-POP R2023A, European Commission, Joint Research Centre, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), repacked. Place search: [GeoNames](https://www.geonames.org), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), rebuilt with `pipeline/search.mjs`. Background map: [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, data from [OpenStreetMap](https://www.openstreetmap.org/copyright).
