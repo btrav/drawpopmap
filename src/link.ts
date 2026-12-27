@@ -134,9 +134,9 @@ function decodeRing(text: string): number[] | undefined {
 /**
  * The part of the address after "#". It never leaves the browser, so no server sees the shapes.
  * Each shape is an "s", a "c" or an "r" (freehand, circle or rectangle), in order, with an "n" after
- * it if it was named. Links from before shapes could be compared still work.
+ * it if it was named. An "a" says to show how big they are. Links from before shapes could be compared still work.
  */
-export function writeLink(shapes: Shape[], version: string, names: (string | undefined)[] = []): string {
+export function writeLink(shapes: Shape[], version: string, names: (string | undefined)[] = [], showArea = false): string {
   const parts = shapes.map((shape, i) => {
     const name = names[i] ? `&n=${encodeURIComponent(names[i])}` : "";
     if ("ring" in shape) return `s=${encodeRing(shape.ring)}${name}`;
@@ -144,7 +144,7 @@ export function writeLink(shapes: Shape[], version: string, names: (string | und
     const { center, width, height, unit } = shape.box;
     return `r=${center.join()},${width}x${height}${unit}${name}`;
   });
-  return `#${[...parts, `v=${version}`].join("&")}`;
+  return `#${[...parts, ...(showArea ? ["a=1"] : []), `v=${version}`].join("&")}`;
 }
 
 /** Read "lng,lat,size", where a box has "width x height" for its size. */
@@ -175,7 +175,7 @@ const RENAMED: Record<string, string> = {
 /** Read a link's shapes, their names and the data version, or nothing if any shape is damaged. */
 export function readLink(
   hash: string,
-): { shapes: Shape[]; names: (string | undefined)[]; version: string } | undefined {
+): { shapes: Shape[]; names: (string | undefined)[]; showArea: boolean; version: string } | undefined {
   if (hash.length > MAX_LINK) return undefined;
   const parts = new URLSearchParams(hash.replace(/^#/, ""));
   const shapes: Shape[] = [];
@@ -191,5 +191,7 @@ export function readLink(
     else return undefined;
     names.push(undefined);
   }
-  return shapes.length ? { shapes, names, version: (parts.get("v") ?? "").split("-").map((v) => RENAMED[v] ?? v).join("-") } : undefined;
+  if (!shapes.length) return undefined;
+  const version = (parts.get("v") ?? "").split("-").map((v) => RENAMED[v] ?? v).join("-");
+  return { shapes, names, showArea: parts.get("a") === "1", version };
 }
