@@ -347,6 +347,18 @@ body {
   padding: 0 0.75rem;
 }
 
+/* Keep all five buttons on one row on most phones. */
+@media (max-width: 480px) {
+  #panel #actions {
+    gap: 0.25rem;
+  }
+
+  #panel #actions button {
+    padding: 0 0.4375rem;
+    font-size: 0.9375rem;
+  }
+}
+
 #panel #example-list button {
   padding: 0 0.75rem;
 }
