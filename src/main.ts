@@ -12,7 +12,7 @@ import { signedArea } from "./count/area";
 import { GRID_SIZE, isWiderThanWorld, toGrid, toOutline } from "./count/count";
 import type { Dots } from "./count/dots";
 import { COUNTED, EXAMPLES, type Example } from "./examples";
-import { describeArea } from "./ground";
+import { areaInWords, describeArea } from "./ground";
 import { makePicture } from "./picture";
 import { searchBox } from "./search-box";
 import { drawLine, drawMoving, drawSized, growCircle, LINE_WIDTH } from "./draw";
@@ -45,6 +45,8 @@ const panel = find("#panel");
 const result = find("#result");
 const headline = find("#headline");
 const comparison = find("#comparison");
+const areaLine = find("#area");
+const showAreaBox = find<HTMLInputElement>("#show-area");
 const brief = find("#brief");
 const note = find("#note");
 const retryButton = find<HTMLButtonElement>("#retry");
@@ -71,6 +73,8 @@ interface Message {
   title: string;
   brief?: string;
   comparison?: string | undefined;
+  /** How big the area is, if they asked to see it. */
+  area?: string | undefined;
   /** Something the person should know that isn't part of the result. */
   note?: string;
   /** What "Details" opens. */
@@ -104,6 +108,7 @@ function rememberSeen(): void {
 function show(message: Message, spoken?: string): void {
   headline.textContent = message.title;
   comparison.textContent = message.comparison ?? "";
+  areaLine.textContent = message.area ?? "";
   brief.textContent = message.brief ?? "";
   note.textContent = message.note ?? "";
   lines.replaceChildren(
@@ -119,8 +124,8 @@ function show(message: Message, spoken?: string): void {
   actions.hidden = !message.buttons?.length;
   shared.textContent = "";
   showDetails(false);
-  const { title, comparison: compared, brief: source, note: extra } = message;
-  if (spoken !== "") status.textContent = spoken ?? sentences(title, compared, source, extra);
+  const { title, comparison: compared, area, brief: source, note: extra } = message;
+  if (spoken !== "") status.textContent = spoken ?? sentences(title, compared, area, source, extra);
 }
 
 /** Join parts into one text, with a full stop after each. */
@@ -395,6 +400,10 @@ function openMap(): void {
     }
   };
 
+  const unitOf = (shape: Shape): Unit => ("circle" in shape ? shape.circle.unit : "box" in shape ? shape.box.unit : unit());
+  /** How big an area is, if they asked to see it. */
+  const sizeShown = ({ shape, outline }: Entry) => (showAreaBox.checked ? areaInWords(outline, unitOf(shape)) : undefined);
+
   /** List the areas with their numbers. */
   const listAreas = () => {
     const most = Math.max(1, ...entries.map(({ found }) => found?.people ?? 0));
@@ -415,9 +424,12 @@ function openMap(): void {
         button.style.setProperty("--share", `${((found?.people ?? 0) / most) * 100}%`);
         button.setAttribute("aria-pressed", String(entry === chosen));
         const number = found?.title.replace(/ (people|person|here)$/, "");
+        const name = part("name", nameOf(entry));
+        const size = sizeShown(entry);
+        if (size) name.append(part("size", size));
         button.append(
           part("swatch"),
-          part("name", nameOf(entry)),
+          name,
           part("number", number ?? (failed ? "Didn't finish" : "Counting…")),
           part("bar"),
         );
@@ -450,7 +462,7 @@ function openMap(): void {
     const isCounted = entries.every(({ found }) => found);
     const version = [0, 1].map((i) => entries.map(({ found }) => found?.versions[i]).find(Boolean));
     const versionText = version.filter(Boolean).join("-");
-    const link = writeLink(entries.map(({ shape }) => shape), versionText, several ? entries.map(({ name }) => name) : []);
+    const link = writeLink(entries.map(({ shape }) => shape), versionText, several ? entries.map(({ name }) => name) : [], showAreaBox.checked);
     if (entries.length && isCounted) setLink(link);
 
     panel.classList.remove("drawing", "stroke");
@@ -496,7 +508,7 @@ function openMap(): void {
       const { found } = chosen!;
       if (hasFailed) show({ title: "The count didn't finish", brief: failure, buttons: [retryButton] }, spoken);
       else if (!found) show({ title: "Counting…" }, spoken);
-      else show({ ...found, lines: detailsOf(chosen!), note: sentences(...notes), buttons: [shareButton, pictureButton, compareButton, copyButton, moreButton] }, spoken);
+      else show({ ...found, area: sizeShown(chosen!), lines: detailsOf(chosen!), note: sentences(...notes), buttons: [shareButton, pictureButton, compareButton, copyButton, moreButton] }, spoken);
       return;
     }
     listAreas();
@@ -521,7 +533,7 @@ function openMap(): void {
           ...(entries.length < MAX_SHAPES && !chosen ? [compareButton] : []),
           ...(chosen ? [renameButton, removeButton] : []),
           ...(chosen && entries.length < MAX_SHAPES ? [copyButton] : []),
-          ...(chosen?.found ? [moreButton] : []),
+          ...((chosen ? chosen.found : isCounted) ? [moreButton] : []),
         ],
       },
       spoken,
@@ -603,8 +615,7 @@ function openMap(): void {
   /** What is behind the Details button. */
   const detailsOf = ({ shape, outline, found }: Entry): string[] => {
     if (!found) return [];
-    const unit = "circle" in shape ? shape.circle.unit : "box" in shape ? shape.box.unit : (unitSelect.value as Unit);
-    return [describeArea(outline, unit, found.people, found.isEstimate), ...found.lines];
+    return [describeArea(outline, unitOf(shape), found.people, found.isEstimate), ...found.lines];
   };
 
   /** What to show for the people counted in an outline. */
@@ -832,6 +843,7 @@ function openMap(): void {
       return;
     }
     const opened = place(link);
+    showAreaBox.checked = link.showArea;
     linkVersion = link.version;
     drawAreas();
     void Promise.all(opened.map(count)).then(() => {
@@ -966,6 +978,10 @@ function openMap(): void {
     for (const entry of entries) if (entry.failed) void count(entry);
   });
   moreButton.addEventListener("click", () => showDetails(!!detail.hidden));
+  showAreaBox.addEventListener("change", () => {
+    render(showAreaBox.checked ? sentences(...entries.map(sizeShown)) : "The area is hidden.");
+    showDetails(true);
+  });
 
   renameButton.addEventListener("click", () => {
     nameForm.hidden = !nameForm.hidden;
@@ -993,14 +1009,18 @@ function openMap(): void {
     compareButton.focus();
   });
 
+  /** An area in one line, for sharing several. */
+  const lineFor = (entry: Entry) => [`${nameOf(entry)}: ${entry.found!.title}`, sizeShown(entry)].filter(Boolean).join(", ");
+
   shareButton.addEventListener("click", async () => {
     const url = location.href;
+    const size = sizeShown(entries[0]!);
     const { title, comparison } = entries[0]!.found!;
     const live = title === "1 person" ? "lives" : "live";
     const text =
       entries.length > 1
-        ? entries.map((entry) => `${nameOf(entry)}: ${entry.found!.title}.`)
-        : [/ (person|people)$/.test(title) ? `${title} ${live} in this area.` : `${title}.`, comparison];
+        ? entries.map((entry) => `${lineFor(entry)}.`)
+        : [/ (person|people)$/.test(title) ? `${title} ${live} in this area.` : `${title}.`, comparison, size && `It covers ${size}.`];
     // Phones have a good share menu. On computers, copying is quicker.
     if (navigator.share && matchMedia("(pointer: coarse)").matches) {
       try {
@@ -1025,7 +1045,7 @@ function openMap(): void {
       const blob = await makePicture(map.getStyle(), edges(entries.flatMap(({ outline }) => outline)), {
         dark: isDark(),
         title: several ? headline.textContent! : title,
-        lines: several ? entries.map((entry) => `${nameOf(entry)}: ${entry.found!.title}`) : comparison ? [comparison] : [],
+        lines: several ? entries.map(lineFor) : [comparison, sizeShown(entries[0]!)].filter((line) => !!line) as string[],
         credit: `Map: OpenFreeMap © OpenMapTiles, data from OpenStreetMap. People: ${[
           entries.some(({ found }) => found!.lines.some((line) => line.includes("2020 Census"))) && "2020 Census",
           entries.some(({ found }) => found!.isEstimate) && "GHS-POP, European Commission, CC BY 4.0",

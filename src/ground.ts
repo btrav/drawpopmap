@@ -37,13 +37,19 @@ export function areaOf(outline: Point[]): number {
 const rounded = (value: number, digits: number) =>
   Number(value.toPrecision(digits)).toLocaleString("en-US", { maximumFractionDigits: 6 });
 
-/** How big an outline is and how closely people live there, in words. Estimates are rounded more. */
-export function describeArea(outline: Point[], unit: Unit, people: number, isEstimate: boolean): string {
+/** How big an outline is, such as "78.5 square miles". */
+export function areaInWords(outline: Point[], unit: Unit): string {
   const meters = areaOf(outline);
   const area = meters / METERS[unit] ** 2;
-  const [one, many] = unit === "miles" ? ["square mile", "square miles"] : ["square km", "square km"];
-  let size = `${rounded(area, 3)} ${many}`;
-  if (area < 0.1) size = unit === "miles" ? `${rounded(area * 640, 3)} acres` : `${rounded(meters, 3)} square meters`;
+  if (area >= 0.1) return `${rounded(area, 3)} square ${unit}`;
+  return unit === "miles" ? `${rounded(area * 640, 3)} acres` : `${rounded(meters, 3)} square meters`;
+}
+
+/** How big an outline is and how closely people live there, in words. Estimates are rounded more. */
+export function describeArea(outline: Point[], unit: Unit, people: number, isEstimate: boolean): string {
+  const area = areaOf(outline) / METERS[unit] ** 2;
+  const one = unit === "miles" ? "square mile" : "square km";
+  const size = areaInWords(outline, unit);
   if (people < 0.5) return `The area is ${size}, water included.`;
   return `The area is ${size}, water included. That's ${rounded(people / area, isEstimate ? 2 : 3)} people per ${one}.`;
 }
