@@ -14,6 +14,8 @@ import { countWorld } from "./world";
 interface Place {
   ring: number[];
   nearUS: boolean;
+  /** Whether it is all in the US, so that it needs nothing else. */
+  isUS?: boolean;
 }
 export type Request =
   /** Where the data is. This comes first. */
@@ -63,8 +65,8 @@ async function count({ ring, nearUS }: Place): Promise<Counts> {
   return { us: found, world: elsewhere?.population, versions: [version, worldVersion] };
 }
 
-const setsFor = ({ nearUS }: Place) =>
-  Promise.all([nearUS || !world ? us.open() : undefined, world?.open()]).then((sets) => sets.filter((set) => !!set));
+const setsFor = ({ nearUS, isUS }: Place) =>
+  Promise.all([nearUS || !world ? us.open() : undefined, isUS ? undefined : world?.open()]).then((sets) => sets.filter((set) => !!set));
 
 let started = 0; // Tiles loaded early for the line being drawn.
 async function loadEarly(place: Place) {

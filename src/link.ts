@@ -133,12 +133,13 @@ function decodeRing(text: string): number[] | undefined {
 
 /**
  * The part of the address after "#". It never leaves the browser, so no server sees the shapes.
- * Each shape is an "s", a "c" or an "r" (freehand, circle or rectangle), in order, with an "n" after
+ * Each shape is an "s", a "c", an "r" or a "p" (freehand, circle, rectangle or place), in order, with an "n" after
  * it if it was named. An "a" says to show how big they are. Links from before shapes could be compared still work.
  */
 export function writeLink(shapes: Shape[], version: string, names: (string | undefined)[] = [], showArea = false): string {
   const parts = shapes.map((shape, i) => {
     const name = names[i] ? `&n=${encodeURIComponent(names[i])}` : "";
+    if ("place" in shape) return `p=${shape.place}${name}`;
     if ("ring" in shape) return `s=${encodeRing(shape.ring)}${name}`;
     if ("circle" in shape) return `c=${shape.circle.center.join()},${shape.circle.radius}${shape.circle.unit}${name}`;
     const { center, width, height, unit } = shape.box;
@@ -166,6 +167,9 @@ export function tidyName(text: string): string | undefined {
   return [...plain].slice(0, MAX_NAME).join("").trim() || undefined;
 }
 
+/** The code of a place. See pick.ts. */
+const PLACE = /^[A-Z]{2,3}(-[A-Z0-9]{1,3})?$/;
+
 /** What the same data was called in older links. */
 const RENAMED: Record<string, string> = {
   "6a5ab34a0f": "726d814db5",
@@ -182,11 +186,12 @@ export function readLink(
   const names: (string | undefined)[] = [];
   for (const [name, text] of parts) {
     if (name === "n" && shapes.length) names[shapes.length - 1] = tidyName(text);
-    if (name !== "s" && name !== "c" && name !== "r") continue;
+    if (name !== "s" && name !== "c" && name !== "r" && name !== "p") continue;
     const ring = name === "s" ? decodeRing(text) : undefined;
-    const sized = name === "s" ? undefined : decodeSized(text, name === "r");
+    const sized = name === "c" || name === "r" ? decodeSized(text, name === "r") : undefined;
     if (shapes.length === MAX_SHAPES) return undefined;
     if (ring) shapes.push({ ring });
+    else if (name === "p" && PLACE.test(text)) shapes.push({ place: text });
     else if (sized) shapes.push(sized);
     else return undefined;
     names.push(undefined);

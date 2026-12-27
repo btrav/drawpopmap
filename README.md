@@ -48,7 +48,11 @@ npm run trial 08                # compares the browser counter with those
 
 ### The rest of the world
 
-`python pipeline/world.py` downloads the [GHS-POP](https://registry.opendata.aws/ghs-pop/) world population grid for 2020 (6 GB) and packs it into `public/data/world/` in about 5 minutes. It leaves out the 50 states, DC and Puerto Rico, along the Census Bureau's own outline, so shapes across the border count each side once. It checks that every other country keeps its total. `npm run audit:world` then reads every tile back. After either data set changes, `npm run examples` counts the first screen's examples again. To see the result on the map, start the site with `VITE_DATA=all npm run dev`.
+`python pipeline/world.py` downloads the [GHS-POP](https://registry.opendata.aws/ghs-pop/) world population grid for 2020 (6 GB) and packs it into `public/data/world/` in about 5 minutes. It leaves out the 50 states, DC and Puerto Rico, along the Census Bureau's own outline, so shapes across the border count each side once. It checks that every other country keeps its total. `npm run audit:world` then reads every tile back.
+
+`python pipeline/borders.py` counts the people of that grid in each region of Natural Earth (about 5 minutes), and `python pipeline/pick.py` writes `public/places/`, the borders and counts behind tapping a state or country. Those files are small and in the repo. Run both again after either data set changes, or shared links will say that the data changed.
+
+ After either data set changes, `npm run examples` counts the first screen's examples again. To see the result on the map, start the site with `VITE_DATA=all npm run dev`.
 
 These are estimates, made by spreading census totals over buildings seen by satellite. They are much less exact than US block counts, above all for small areas.
 
@@ -71,7 +75,7 @@ The Census Bureau publishes new estimates for July of the year before, usually i
 
 1. Change `2025` to `2026` in `ESTIMATES` in `pipeline/download.py` and in the file names there and in `pipeline/estimate.py`. Check that the columns still have the same names.
 2. Run `download.py --official --estimates` and then `estimate.py`. It stops if fewer than 98% of cities with unchanged borders are within 0.5% of their own estimate. Compare the national total it prints with the Census Bureau's. It should be the 50 states and DC plus Puerto Rico.
-3. Run `package.py us`, then `npm run audit us`, which adds up every tile for both years.
+3. Run `package.py us`, then `npm run audit us`, which adds up every tile for both years. Run `python pipeline/pick.py` for the states.
 4. Run `python pipeline/sample.py` and `npm run examples`, and change "July 2025" in `src/result.ts`, its test, `src/count/accuracy.test.ts` and `how-we-count.html`.
 5. Run `npm run check`, look at a few shapes with `VITE_DATA=all npm run dev`, then publish the data and the site together.
 

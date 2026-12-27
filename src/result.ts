@@ -46,6 +46,17 @@ export function describeDot(count: number, isRough: boolean): string {
 /** Whether the world grid adds anyone to the number shown. */
 export const hasEstimate = (world: number | undefined): world is number => world !== undefined && world >= 0.5;
 
+/** What to show for a whole state or country. */
+export function describePlace({ us, world }: Counts): Result {
+  if (us.population) return { ...describe(us), lines: [`This is the official 2020 Census count.`, ...describe(us).lines.slice(1)] };
+  const people2020 = world ?? 0;
+  if (people2020 < 1) return describe(us, 0);
+  return {
+    title: people(exact(people2020)),
+    lines: ["This is a 2020 estimate, not a census count. It is based on UN figures for whole countries."],
+  };
+}
+
 const CUT = "depending on where people live in the blocks your line cuts through";
 const EXTREMES = "Those are the extremes. The truth is usually much closer to the main number.";
 

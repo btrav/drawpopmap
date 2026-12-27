@@ -6,7 +6,8 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
 import { findEarly } from "./client";
 import { readLink } from "./link";
-import { describe } from "./result";
+import { describe, describePlace } from "./result";
+import { loadPlace, loadShapes } from "./pick";
 import { outlineOf } from "./shape";
 
 /** Give a count this many milliseconds before starting the map, which slows everything down. */
@@ -20,14 +21,22 @@ if (linked) {
   // The page starts out with the introduction.
   headline.textContent = "Counting…";
   brief.textContent = "";
-  const counts = Promise.all(linked.shapes.map((shape) => findEarly(outlineOf(shape)!)));
-  const counted = counts.then(
+  const titles = linked.shapes.map(async (shape) => {
+    if ("place" in shape) {
+      const place = await loadPlace(shape.place);
+      return place && `${place.name}: ${describePlace(place.counts).title}`;
+    }
+    const { us, world } = await findEarly(outlineOf(shape)!);
+    return describe(us, world).title;
+  });
+  const counted = Promise.all(titles).then(
     ([first]) => {
-      if (linked.shapes.length === 1) headline.textContent = describe(first!.us, first!.world).title;
+      if (titles.length === 1 && first) headline.textContent = first;
     },
     () => {}, // The map asks again, and reports a failure.
   );
   await Promise.race([counted, new Promise((done) => setTimeout(done, HEAD_START))]);
+  await loadShapes(linked.shapes); // The map starts out where they are.
 }
 try {
   (await map).start();

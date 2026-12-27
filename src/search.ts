@@ -14,7 +14,7 @@ export interface PlaceList {
   /** How many places have a million people, and how many have 100,000. */
   sizes: [number, number];
   /** Countries and US states. */
-  areas: [name: string, west: number, east: number, south: number, north: number][];
+  areas: [name: string, west: number, east: number, south: number, north: number, code: string][];
   stateNames: Record<string, string>;
 }
 
@@ -22,6 +22,8 @@ export interface Match {
   name: string;
   /** The state or country it is in. */
   region: string;
+  /** The code of a country or US state. See pick.ts. */
+  place?: string;
   /** Where to look: a box, or a point and how many km around it. */
   view: { box: [west: number, south: number, east: number, north: number] } | { center: Point; km: number };
 }
@@ -65,9 +67,9 @@ export function makeSearch(list: PlaceList): (typed: string) => Match[] {
     const text = simplify(typed);
     if (!text) return [];
     const [whole, starts, inside]: [Match[], Match[], Match[]] = [[], [], []];
-    list.areas.forEach(([name, west, east, south, north], i) => {
+    list.areas.forEach(([name, west, east, south, north, place], i) => {
       if (!areas[i]!.startsWith(text)) return;
-      const match = { name, region: "", view: { box: [west, south, east, north] } } satisfies Match;
+      const match = { name, region: "", place, view: { box: [west, south, east, north] } } satisfies Match;
       (areas[i] === text ? whole : starts).push(match);
     });
     for (let i = 0; i < names.length && starts.length < MOST; i++) {

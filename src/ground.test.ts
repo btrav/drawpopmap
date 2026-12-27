@@ -25,10 +25,10 @@ test("Colorado has the area that the projection library gives it", () => {
 
 test("words fit the unit, the size and how sure the number is", () => {
   const outline = circleOutline({ center: [-105, 39.7], radius: 1, unit: "miles" })!;
-  expect(describeArea(outline, "miles", 31416, false)).toBe("The area is 3.14 square miles, water included. That's 10,000 people per square mile.");
-  expect(describeArea(outline, "km", 12345, true)).toBe("The area is 8.14 square km, water included. That's 1,500 people per square km.");
-  expect(describeArea(outline, "km", 0, true)).toBe("The area is 8.14 square km, water included.");
+  expect(describeArea(areaOf(outline), "miles", 31416, false)).toBe("The area is 3.14 square miles, water included. That's 10,000 people per square mile.");
+  expect(describeArea(areaOf(outline), "km", 12345, true)).toBe("The area is 8.14 square km, water included. That's 1,500 people per square km.");
+  expect(describeArea(areaOf(outline), "km", 0, true)).toBe("The area is 8.14 square km, water included.");
   const small = circleOutline({ center: [-105, 39.7], radius: 0.1, unit: "km" })!;
-  expect(describeArea(small, "km", 0, false)).toContain("31,400 square meters");
-  expect(describeArea(small, "miles", 0, false)).toContain("7.76 acres");
+  expect(describeArea(areaOf(small), "km", 0, false)).toContain("31,400 square meters");
+  expect(describeArea(areaOf(small), "miles", 0, false)).toContain("7.76 acres");
 });

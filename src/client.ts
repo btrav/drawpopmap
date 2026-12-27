@@ -41,10 +41,14 @@ function send(request: Request): void {
   worker.postMessage(request);
 }
 
-const place = (outline: Point[]) => ({
+const place = (outline: Point[], only?: Only) => ({
   ring: outline.flatMap(([lng, lat]) => toGrid(lng, lat)),
-  nearUS: nearUS(edges(outline)),
+  nearUS: only ? only === "us" : nearUS(edges(outline)),
+  isUS: only === "us",
 });
+
+/** A state or a foreign country needs only one of the two sets of data. */
+type Only = "us" | "world";
 
 /** Counts asked for before the map was there, by outline. */
 const early = new Map<string, Promise<Counts>>();
@@ -60,16 +64,16 @@ export function findPeople(outline: Point[]): Promise<Counts> {
   return ask("count", outline) as Promise<Counts>;
 }
 
-function ask(type: "count" | "dots", outline: Point[]): Promise<Counts | Dots> {
+function ask(type: "count" | "dots", outline: Point[], only?: Only): Promise<Counts | Dots> {
   return new Promise((resolve, reject) => {
     const id = ++last;
     waiting.set(id, { resolve, reject });
-    send({ type, id, ...place(outline) });
+    send({ type, id, ...place(outline, only) });
   });
 }
 
 /** Find where the people in an outline live. Small shapes get no dots. */
-export const findDots = (outline: Point[]) => ask("dots", outline) as Promise<Dots>;
+export const findDots = (outline: Point[], only?: Only) => ask("dots", outline, only) as Promise<Dots>;
 
 /** Start counting an outline that `findPeople` will be asked about later. */
 export function findEarly(outline: Point[]): Promise<Counts> {
