@@ -30,7 +30,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from pmtiles.tile import zxy_to_tileid
 
-from common import LEAF, SITE_DATA, expand, official_counts, saved_folder
+from common import GROWTH, LEAF, SITE_DATA, expand, official_counts, saved_folder
 from outlines import SHARES, encode_tile, whole_shares
 
 PACK = 6_200  # Put about this many bytes of tiles in a file. Smaller files mean smaller downloads.
@@ -70,7 +70,7 @@ def varint(n):
     return bytes(out)
 
 
-def write_totals(folder, tx, ty, people, unit=1000):
+def write_totals(folder, tx, ty, people, unit=1000, later=None):
     """Write how many people are in each tile, with a small file for each region.
 
     A region is one tile of zoom REGION_ZOOM. Its file is named after its key, y * 64 + x. The
@@ -78,23 +78,27 @@ def write_totals(folder, tx, ty, people, unit=1000):
     a shape passes through the region.
 
     A file is gzipped. Inside: the zoom, the number of tiles n, then n gaps between tile keys and
-    n populations times `unit`. The key is y * 4096 + x, in rising order. All are 4-byte whole
+    n populations times `unit`. If there is an estimate for July 2025, n more populations follow. The key is y * 4096 + x, in rising order. All are 4-byte whole
     numbers. The gaps are stored as all their lowest bytes, then all second bytes and so on, and
     the populations likewise.
     """
     key = ty.astype(np.int64) * 2**LEAF + tx
     order = np.argsort(key)
     # Round the running total, not each tile, so that rounding never adds up.
-    people = np.diff(np.rint(np.cumsum(people[order]) * unit), prepend=0)
+    whole = lambda numbers: np.diff(np.rint(np.cumsum(numbers[order]) * unit), prepend=0)
+    people, later = whole(people), None if later is None else whole(later)
     assert people.max() < 2**32, "a tile has too many people to store"
     key, tx, ty = key[order], tx[order], ty[order]
     down = LEAF - REGION_ZOOM
     region = (ty >> down) * 2**REGION_ZOOM + (tx >> down)
-    files, sums = {}, []
+    files, sums, later_sums = {}, [], []
     for r in np.unique(region):
         mine = region == r
         head = np.array([LEAF, np.count_nonzero(mine)], "<u4").tobytes()
         data = head + bytes_in_planes(np.diff(key[mine], prepend=0)) + bytes_in_planes(people[mine])
+        if later is not None:
+            data += bytes_in_planes(later[mine])
+            later_sums.append(int(later[mine].sum()) / unit)
         files[int(r)] = gzip.compress(data, 9, mtime=0)
         sums.append(int(people[mine].sum()) / unit)
     every = b"".join(b"%d " % r + hashlib.sha256(data).digest() for r, data in files.items())
@@ -105,7 +109,8 @@ def write_totals(folder, tx, ty, people, unit=1000):
     big = max(map(len, files.values())) / 1e3
     print(f"totals {sum(map(len, files.values())) / 1e3:.0f} kB in {len(files)} files, largest {big:.0f} kB")
     print(f"population in tile totals: {people.sum() / unit:,.3f}")
-    return {"folder": name, "zoom": REGION_ZOOM, "unit": unit, "keys": list(files), "people": sums}
+    about = {"folder": name, "zoom": REGION_ZOOM, "unit": unit, "keys": list(files), "people": sums}
+    return about if later is None else about | {"later": later_sums}
 
 
 def write_overview(folder, tx, ty, people):
@@ -139,13 +144,20 @@ def load_pieces(states):
 
 
 def load_all(states):
-    """The pieces with their states, their shares in 65535ths, and a number for each split block."""
+    """The pieces with their states, their shares in 65535ths, a number for each split block, and
+    the growth of each times 10,000, or -1 if estimate.py hasn't run."""
     pieces, state = load_pieces(states)
     shares = whole_shares(pieces["share"], pieces["block"])
     numbers = np.zeros(len(pieces), np.int64)
     split = shares < SHARES
     numbers[split] = np.unique(pieces["block"][split], return_inverse=True)[1]
-    return pieces, state, shares, numbers
+    growth = np.full(len(pieces), -1, np.int64)
+    if GROWTH.exists():
+        rates = np.load(GROWTH)
+        at = np.searchsorted(rates["block"], pieces["block"])
+        assert np.array_equal(rates["block"][at], pieces["block"]), "some blocks have no growth"
+        growth = np.rint(rates["growth"][at] * 10_000).astype(np.int64)
+    return pieces, state, shares, numbers, growth
 
 
 def group_tiles(pieces):
@@ -242,7 +254,7 @@ def finish(folder, written, regions, overview):
 
 def write_tiles(states, folder, first, last):
     """Write the tiles with ids from first to last. See write_packs."""
-    pieces, state, shares, numbers = load_all(states)
+    pieces, state, shares, numbers, growth = load_all(states)
     tx, ty, ids, tile = group_tiles(pieces)
     order = np.argsort(tile, kind="stable")  # Keeps the order of blocks within a tile.
     ends = np.cumsum(np.bincount(tile))
@@ -257,7 +269,7 @@ def write_tiles(states, folder, first, last):
                 [shapes[state[k]][at : at + size] for k, at, size in zip(i, pieces["start"][i], sizes)]
             )
             people = pieces["population"][i].astype(np.int64)
-            tile_data = encode_tile(data, np.cumsum(sizes) - sizes, sizes, people, shares[i], numbers[i])
+            tile_data = encode_tile(data, np.cumsum(sizes) - sizes, sizes, people, shares[i], numbers[i], growth[i])
             yield gzip.compress(tile_data.tobytes(), 9, mtime=0)
 
     return write_packs(folder / "tiles", ids[mine], encoded(), PACK)
@@ -265,7 +277,7 @@ def write_tiles(states, folder, first, last):
 
 def package(states, name):
     start = time.time()
-    pieces, state, shares, _ = load_all(states)
+    pieces, state, shares, _, growth = load_all(states)
     check_official(pieces, shares / SHARES, states)
     folder = SITE_DATA / name
     shutil.rmtree(folder, ignore_errors=True)
@@ -273,7 +285,11 @@ def package(states, name):
 
     tx, ty, ids, tile = group_tiles(pieces)
     people = np.bincount(tile, pieces["population"] * shares / SHARES)
-    regions = write_totals(folder, tx, ty, people)
+    later = None
+    if growth[0] >= 0:
+        later = np.bincount(tile, pieces["population"] * shares / SHARES * growth / 10_000)
+        print(f"July 2025: {later.sum():,.0f} people")
+    regions = write_totals(folder, tx, ty, people, later=later)
     overview = write_overview(folder, tx, ty, people)
 
     # Share the work out by the size of the shapes.

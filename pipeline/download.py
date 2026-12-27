@@ -2,6 +2,7 @@
 
 Usage: python pipeline/download.py 08 42     (or "us" for the 50 states, DC and Puerto Rico)
        python pipeline/download.py --official   (rebuilds official_2020.csv)
+       python pipeline/download.py --estimates  (July 2025, for estimate.py)
 
 Every zip is tested, then its address, size and SHA-256 are recorded in sources.csv. Once
 a file is recorded, a download that differs from the record is an error: the Census
@@ -28,6 +29,7 @@ PL94 = (
     "https://www2.census.gov/programs-surveys/decennial/2020/data/"
     "01-Redistricting_File--PL_94-171"
 )
+ESTIMATES = "https://www2.census.gov/programs-surveys/popest/datasets/2020-2025"
 SOURCES = Path(__file__).resolve().parent / "sources.csv"
 CURL = ["curl", "-fsS", "--retry", "5", "--speed-limit", "1000", "--speed-time", "60"]
 CONNECTIONS = 4  # Be polite to the Census server.
@@ -67,7 +69,7 @@ def fetch(url, path, recorded):
         if recorded:
             if found != recorded:
                 raise RuntimeError(f"differs from {SOURCES.name}")
-        elif bad := zipfile.ZipFile(file).testzip():
+        elif path.suffix == ".zip" and (bad := zipfile.ZipFile(file).testzip()):
             raise RuntimeError(f"{bad} inside is damaged")
     except (RuntimeError, zipfile.BadZipFile):
         file.unlink()  # So that the next run starts it again.
@@ -151,9 +153,14 @@ def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("states", nargs="*")
     args.add_argument("--official", action="store_true")
+    args.add_argument("--estimates", action="store_true")
     args = args.parse_args()
     if args.official:
         build_official()
+    if args.estimates:
+        files = "cities/totals/sub-est2025.csv", "puerto-rico/asrh/cc-est2025-agesex-72.csv"
+        folder = DATA / "raw" / "estimates"
+        fetch_all({f"{ESTIMATES}/{name}": folder / name.rpartition("/")[2] for name in files})
     if args.states:
         fetch_all(block_and_water_files(expand(args.states)))
 

@@ -3,10 +3,10 @@ import { expect, test } from "vitest";
 import { readTotals } from "./totals";
 
 /** Build a file by hand, one byte plane after another, as the format describes. */
-function file(zoom: number, steps: number[], thousandths: number[]): Uint8Array<ArrayBuffer> {
+function file(zoom: number, steps: number[], ...people: number[][]): Uint8Array<ArrayBuffer> {
   const bytes: number[] = [];
   for (const v of [zoom, steps.length]) for (let b = 0; b < 4; b++) bytes.push((v >>> (8 * b)) & 255);
-  for (const list of [steps, thousandths]) {
+  for (const list of [steps, ...people]) {
     for (let b = 0; b < 4; b++) for (const v of list) bytes.push((v >>> (8 * b)) & 255);
   }
   return new Uint8Array(gzipSync(new Uint8Array(bytes)));
@@ -17,6 +17,11 @@ test("reads tiles and people, including numbers that need all four bytes", async
   expect(grid.zoom).toBe(12);
   expect([...grid.keys]).toEqual([5, 6, 9_000_006]);
   expect([...grid.thousandths]).toEqual([1, 70_000, 4_000_000_000]);
+});
+
+test("reads the estimate for July 2025 if there is one", async () => {
+  expect([...(await readTotals(file(12, [5, 1], [1, 2], [3, 4]))).later!]).toEqual([3, 4]);
+  expect((await readTotals(file(12, [5, 1], [1, 2]))).later).toBeUndefined();
 });
 
 test("a file without tiles is fine", async () => {

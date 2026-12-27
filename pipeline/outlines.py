@@ -19,6 +19,9 @@ a Z-shaped curve, so that each is close to the one before. After the number of p
   - for each corner, the step across from the corner before, in cells (zigzag). An outline starts
     from its piece's cell
   - for each corner, the step down
+  - how many rates of growth by July 2025 the tile has, then each of them times 10,000. No rates
+    means that the data has no estimate
+  - for each piece, the position of its rate in that list. This is left out if there is only one
 Everything is measured from the tile's top left corner. A rectangle's middle is in the middle of
 its cell. A corner is half a grid unit before that, because the cell stands for whole numbers of
 grid units, such as 0 and 1. Leaving that out would move every outline the same way.
@@ -241,8 +244,11 @@ def nothing():
 
 
 @njit(cache=True)
-def encode_tile(data, starts, sizes, population, shares, numbers):
-    """Pieces in one tile: outlines in `data`, and block numbers where shares are below SHARES."""
+def encode_tile(data, starts, sizes, population, shares, numbers, growth):
+    """Pieces in one tile: outlines in `data`, and block numbers where shares are below SHARES.
+
+    Growth is times 10,000, or below 0 everywhere if there is no estimate.
+    """
     n = len(starts)
     places, middles, codes = np.zeros(n, np.int64), np.zeros((n, 2), np.int64), np.zeros((n, 3), np.uint8)
     # Every outline's cells and ring sizes, one after another, and where each piece's end.
@@ -304,6 +310,13 @@ def encode_tile(data, starts, sizes, population, shares, numbers):
     put(out, n)
     for part in (steps, people_out, share_out, number_out, lengths, widths, turns, counts, across, down):
         out.extend(part)
+    rates = np.unique(growth) if growth[0] >= 0 else growth[:0]
+    put(out, len(rates))
+    for rate in rates:
+        put(out, rate)
+    if len(rates) > 1:
+        for i in order:
+            put(out, np.searchsorted(rates, growth[i]))
     return np.array(out, np.uint8)
 
 

@@ -80,9 +80,9 @@ test("tiles past the limit are counted by area", async () => {
   // The shape goes around 100 people, and covers half of a tile with 50.
   const size = GRID_SIZE / 2 ** 12;
   const ring = [2.5, 2.5, 4.5, 2.5, 4.5, 4.5, 2.5, 4.5].map((v) => v * size);
-  const tiles = { inside: 100, cut: [{ x: 4, y: 3, people: 50, edges: [] }] };
+  const tiles = { inside: 100, laterInside: 110, cut: [{ x: 4, y: 3, people: 50, later: 40, edges: [] }] };
   const count = await countInside(ring, tiles, () => Promise.reject(new Error("not needed")), 0);
-  expect(count).toEqual({ population: 125, low: 100, high: 150, tilesLoaded: 0, tilesApproximated: 1 });
+  expect(count).toEqual({ population: 125, low: 100, high: 150, later: 130, tilesLoaded: 0, tilesApproximated: 1 });
 });
 
 test("a line finds the tiles with people that it passes through", () => {

@@ -4,6 +4,8 @@ import { signedArea, type Ring } from "./area";
 export interface Block {
   /** The population of the whole block. */
   population: number;
+  /** The block's population in July 2025, going by the growth of its city or county. 0 if there is no estimate. */
+  later: number;
   /** The share of the block's land in this piece. 1 for a whole block. */
   share: number;
   /** Tells split blocks apart. Whole ones don't have it. */
@@ -72,7 +74,9 @@ export function readBlocks(data: ArrayBuffer | Uint8Array): Block[] {
   const corners = sizes.flat().reduce((sum, size) => sum + size, 0);
   const across = list(corners, step);
   const down = list(corners, step);
-  if (at !== bytes.length) throw new Error("A population tile is damaged");
+  const rates = list(next(), next);
+  const rateOf = rates.length > 1 ? list(n, next) : undefined;
+  if (at !== bytes.length || rateOf?.some((rate) => rate >= rates.length)) throw new Error("A population tile is damaged");
 
   let split = 0;
   let rectangle = 0;
@@ -102,8 +106,10 @@ export function readBlocks(data: ArrayBuffer | Uint8Array): Block[] {
       y = (y + 0.5) * CELL;
       rings = [[x - ax - bx, y - ay - by, x + ax - bx, y + ay - by, x + ax + bx, y + ay + by, x - ax + bx, y - ay + by]];
     }
+    const population = Math.floor(kind / 4);
     const block: Block = {
-      population: Math.floor(kind / 4),
+      population,
+      later: (population * (rates[rateOf?.[i] ?? 0] ?? 0)) / 10_000,
       share: kind % 2 ? shares[split]! / SHARES : 1,
       id: kind % 2 ? ids[split++] : undefined,
       rings,

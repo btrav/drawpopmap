@@ -31,6 +31,7 @@ Use `us` instead of `08` for the 50 states, DC and Puerto Rico. That downloads 1
 
 - `pipeline/sources.csv` lists the address, size and SHA-256 of every Census file used.
 - `pipeline/official_2020.csv` has the official count for every state and county, from the separate [redistricting files](https://www2.census.gov/programs-surveys/decennial/2020/data/01-Redistricting_File--PL_94-171/). `python pipeline/download.py --official` rebuilds it.
+- For the July 2025 estimate, run `python pipeline/download.py --official --estimates`, `python pipeline/estimate.py` and then `package.py`. Without it, the site just leaves that line out.
 - `python pipeline/package.py us` only redoes the last step, writing the website's files.
 - The result is in `public/data/08/` or `public/data/us/`. Each has a `manifest.json` that names its other files.
 

@@ -5,6 +5,7 @@
         "population": 0,
         "low": 0,
         "high": 0,
+        "later": 0,
         "tilesLoaded": 0,
         "tilesApproximated": 0
       },
@@ -21,6 +22,7 @@
         "population": 0,
         "low": 0,
         "high": 0,
+        "later": 0,
         "tilesLoaded": 0,
         "tilesApproximated": 0
       },
@@ -37,12 +39,13 @@
         "population": 12563918.827927379,
         "low": 12526260.218449043,
         "high": 12605834.422065431,
+        "later": 12256967.071344214,
         "tilesLoaded": 38,
         "tilesApproximated": 0
       },
       "world": 0,
       "versions": [
-        "d701bb1bf8",
+        "37bf29d082",
         null
       ]
     },
@@ -51,12 +54,13 @@
         "population": 7476229.752445086,
         "low": 7454852.6767226495,
         "high": 7496361.256630333,
+        "later": 7910932.247824559,
         "tilesLoaded": 300,
         "tilesApproximated": 624
       },
       "world": 0,
       "versions": [
-        "d701bb1bf8",
+        "37bf29d082",
         null
       ]
     }
@@ -67,6 +71,7 @@
         "population": 0,
         "low": 0,
         "high": 0,
+        "later": 0,
         "tilesLoaded": 0,
         "tilesApproximated": 0
       },

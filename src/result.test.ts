@@ -1,10 +1,11 @@
 import { expect, test } from "vitest";
 import { describe } from "./result";
 
-const us = (population: number, low = population, high = population) => ({
+const us = (population: number, low = population, high = population, later = 0) => ({
   population,
   low,
   high,
+  later,
   tilesLoaded: 0,
   tilesApproximated: 0,
 });
@@ -54,4 +55,13 @@ test("an empty result doesn't claim too much", () => {
   expect(nobody.title).toBe("Nobody recorded here");
   expect(nobody.lines.join()).toContain("can be missing");
   expect(describe({ ...us(0), tilesLoaded: 1 }, 0).title, "a park in Denver").toBe("0 people");
+});
+
+test("the July 2025 estimate is labelled, and only for the US", () => {
+  const lines = (now: number, world?: number) => describe(us(1000, 1000, 1000, now), world).lines;
+  expect(lines(1034)).toEqual(["This is from the 2020 Census.", "July 2025 estimate: 1,034, up 3.4%."]);
+  expect(lines(979)[1]).toBe("July 2025 estimate: 979, down 2.1%.");
+  expect(lines(1000.2)[1]).toBe("July 2025 estimate: 1,000.");
+  expect(lines(1034, 5000)[1]).toBe("July 2025 estimate for the US part: 1,034, up 3.4%.");
+  expect(lines(0)).toHaveLength(1);
 });

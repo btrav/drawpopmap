@@ -13,12 +13,16 @@ export interface Grid {
   keys: Uint32Array;
   /** Thousandths of people in each tile. Whole numbers, so adding them up never rounds. */
   thousandths: Uint32Array | Float64Array;
+  /** The same for July 2025, if there is an estimate. */
+  later?: Uint32Array | Float64Array | undefined;
 }
 
 export interface CutTile {
   x: number;
   y: number;
   people: number;
+  /** People in July 2025, or 0 if there is no estimate. This goes for all the counts below. */
+  later: number;
   /** The parts of the ring that may pass through the tile, as [ax, ay, bx, by, ...]. */
   edges: number[];
 }
@@ -26,6 +30,7 @@ export interface CutTile {
 /** How a ring meets the tiles: the people in tiles fully inside, and the tiles on its line. */
 export interface Tiles {
   inside: number;
+  laterInside: number;
   cut: CutTile[];
 }
 
@@ -34,6 +39,8 @@ export interface Count {
   /** Lowest and highest possible totals, given that we don't know where in a cut block people live. */
   low: number;
   high: number;
+  /** The population in July 2025. */
+  later: number;
   tilesLoaded: number;
   tilesApproximated: number;
 }
@@ -129,6 +136,7 @@ export function classifyTiles(ring: Ring, grid: Grid): Tiles {
   const end = findKey(grid.keys, (Math.floor(bottom / size) + 1) * across);
   const cut: CutTile[] = [];
   let thousandths = 0;
+  let later = 0;
   let row = -1;
   let crossings: number[] = [];
   let passed = 0;
@@ -143,13 +151,16 @@ export function classifyTiles(ring: Ring, grid: Grid): Tiles {
     }
     const edges = onLine.get(key);
     if (edges) {
-      cut.push({ x, y, people: grid.thousandths[i]! / 1000, edges });
+      cut.push({ x, y, people: grid.thousandths[i]! / 1000, later: (grid.later?.[i] ?? 0) / 1000, edges });
       continue;
     }
     while (passed < crossings.length && crossings[passed]! <= (x + 0.5) * size) passed++;
-    if ((crossings.length - passed) % 2) thousandths += grid.thousandths[i]!;
+    if ((crossings.length - passed) % 2) {
+      thousandths += grid.thousandths[i]!;
+      later += grid.later?.[i] ?? 0;
+    }
   }
-  return { inside: thousandths / 1000, cut };
+  return { inside: thousandths / 1000, laterInside: later / 1000, cut };
 }
 
 /** Tiles with people that a line passes through, as [x, y]. */
@@ -201,14 +212,17 @@ export async function countInside(
   const size = GRID_SIZE / 2 ** ZOOM;
   const cutTiles = tiles.cut.sort(byPeople);
   let population = tiles.inside;
+  let laterPopulation = tiles.laterInside;
   let below = 0;
   let above = 0;
 
   const splitBlocks = new Map<number, SplitBlock>();
 
-  for (const { x, y, people } of cutTiles.slice(maxTiles)) {
-    const inside = people * Math.min(1, Math.abs(signedArea(ringInTile(ring, x, y, size))) / size ** 2);
+  for (const { x, y, people, later } of cutTiles.slice(maxTiles)) {
+    const share = Math.min(1, Math.abs(signedArea(ringInTile(ring, x, y, size))) / size ** 2);
+    const inside = people * share;
     population += inside;
+    laterPopulation += later * share;
     below += inside;
     above += people - inside;
   }
@@ -221,7 +235,7 @@ export async function countInside(
       // Simplified blocks can stick out of the tile, so keep the ring for a tile's width around it.
       const lasso = ringInTile(ring, x, y, size, size);
       const edges = edgesOf(lasso);
-      for (const { population: total, share, id, rings, area, left, top, right, bottom } of readBlocks(data)) {
+      for (const { population: total, later, share, id, rings, area, left, top, right, bottom } of readBlocks(data)) {
         const people = total * share;
         let part = 0;
         if (lineTouchesBox(edges, left, top, right, bottom)) {
@@ -234,6 +248,7 @@ export async function countInside(
         const inside = people * part;
         const cut = part > 1e-9 && part < 1 - 1e-9;
         population += inside;
+        laterPopulation += later * share * part;
         if (id === undefined) {
           if (cut) {
             below += inside;
@@ -259,6 +274,7 @@ export async function countInside(
     population,
     low: Math.max(0, population - below),
     high: population + above,
+    later: laterPopulation,
     tilesLoaded: detailed.length,
     tilesApproximated: cutTiles.length - detailed.length,
   };
@@ -328,7 +344,7 @@ export async function countAnywhere(
   data: { tilesFor: (ring: Ring) => Promise<Tiles>; loadTile: LoadTile },
   maxTiles = Infinity,
 ): Promise<Count> {
-  const total = { population: 0, low: 0, high: 0, tilesLoaded: 0, tilesApproximated: 0 };
+  const total = { population: 0, low: 0, high: 0, later: 0, tilesLoaded: 0, tilesApproximated: 0 };
   for (const moved of ringPerWorld(ring)) {
     const part = await countInside(moved, await data.tilesFor(moved), data.loadTile, maxTiles);
     for (const key of Object.keys(total) as (keyof Count)[]) total[key] += part[key];

@@ -26,6 +26,8 @@ interface Regions {
   unit: number;
   keys: number[];
   people: number[];
+  /** The same for July 2025. */
+  later?: number[];
 }
 
 /**
@@ -70,6 +72,7 @@ export async function openData(readFile: ReadFile): Promise<Data> {
     zoom: regions.zoom,
     keys: Uint32Array.from(regions.keys),
     thousandths: Float64Array.from(regions.people, (people) => people * 1000),
+    later: regions.later && Float64Array.from(regions.later, (people) => people * 1000),
   };
   const grids = new Map<number, Promise<Grid>>();
   const gridOf = (region: number) => {
@@ -92,6 +95,7 @@ export async function openData(readFile: ReadFile): Promise<Data> {
       const parts = (await load(around.cut)).map((grid) => classifyTiles(ring, grid));
       return {
         inside: parts.reduce((sum, { inside }) => sum + inside, around.inside),
+        laterInside: parts.reduce((sum, { laterInside }) => sum + laterInside, around.laterInside),
         cut: parts.flatMap(({ cut }) => cut),
       };
     },
