@@ -11,7 +11,7 @@ import { compare } from "./compare";
 import { signedArea } from "./count/area";
 import { GRID_SIZE, isWiderThanWorld, toGrid, toOutline } from "./count/count";
 import type { Dots } from "./count/dots";
-import { COUNTED, EXAMPLES, type Example } from "./examples";
+import { COUNTED, EXAMPLES, FIRST_EXAMPLES, type Example } from "./examples";
 import { areaInWords, describeArea } from "./ground";
 import { makePicture } from "./picture";
 import { searchBox } from "./search-box";
@@ -570,8 +570,8 @@ function openMap(): void {
     if (hadFocus) (entries.length > 1 ? compareButton : drawButton).focus();
   };
 
-  /** Move the map if shapes are partly hidden, by the panel for example, or too small to see. */
-  const bringIntoView = (outlines: Point[][], animate: boolean) => {
+  /** Move the map if shapes are partly hidden, by the panel for example, or too small to see. `always` fills the screen with them. */
+  const bringIntoView = (outlines: Point[][], animate: boolean, always = false) => {
     const { clientWidth: width, clientHeight: height } = map.getContainer();
     const box = panel.getBoundingClientRect();
     // The map can be scrolled round the globe, so look at the nearest copy of each shape.
@@ -591,7 +591,7 @@ function openMap(): void {
     const size = Math.max(right - left, bottom - top);
     const isInside = left >= 0 && right <= width && top >= 0 && bottom <= height;
     const covered = right > box.left && left < box.right && bottom > box.top && top < box.bottom;
-    if (isInside && !covered && size > 40) return;
+    if (isInside && !covered && size > 40 && !always) return;
     const side = outlines.length > 1 ? 40 : 16; // Names can stick out of small areas.
     // On a wide screen the panel is at the side. Otherwise it is at the bottom.
     const beside = width - box.right > width / 3;
@@ -812,7 +812,7 @@ function openMap(): void {
     drawAreas();
     render();
     shareButton.focus(); // The button that was pressed is gone.
-    bringIntoView(entries.map(({ outline }) => outline), true);
+    bringIntoView(entries.map(({ outline }) => outline), true, true);
   };
   ideasButton.addEventListener("click", () => {
     introOpen = !introOpen;
@@ -829,8 +829,19 @@ function openMap(): void {
     button.type = "button";
     button.textContent = example.label;
     button.addEventListener("click", () => openExample(example));
+    button.hidden = exampleList.childElementCount >= FIRST_EXAMPLES;
     exampleList.append(button);
   }
+  const moreExamples = document.createElement("button");
+  moreExamples.type = "button";
+  moreExamples.textContent = "More…";
+  moreExamples.addEventListener("click", () => {
+    const next = exampleList.children[FIRST_EXAMPLES] as HTMLButtonElement;
+    for (const button of exampleList.querySelectorAll("button")) button.hidden = false;
+    moreExamples.remove();
+    next.focus();
+  });
+  exampleList.append(moreExamples);
 
   /** Show the shapes in the address, if it has any. */
   const openLink = (link: ReturnType<typeof readLink>) => {

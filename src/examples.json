@@ -81,5 +81,188 @@
         "9af7ca98ee"
       ]
     }
+  ],
+  "#c=139.7,35.68,40km&n=Tokyo&s=UswVshKsLh8D-uDt0ByjDqvBisD4gBAy2B1qBssBhRmVrmBnQjHrU37B3C_6CA_kB1CxZjB&n=Siberia": [
+    {
+      "us": {
+        "population": 0,
+        "low": 0,
+        "high": 0,
+        "later": 0,
+        "tilesLoaded": 0,
+        "tilesApproximated": 0
+      },
+      "world": 29860055.43841462,
+      "versions": [
+        null,
+        "9af7ca98ee"
+      ]
+    },
+    {
+      "us": {
+        "population": 0,
+        "low": 0,
+        "high": 0,
+        "later": 0,
+        "tilesLoaded": 0,
+        "tilesApproximated": 0
+      },
+      "world": 4080342.7990462338,
+      "versions": [
+        null,
+        "9af7ca98ee"
+      ]
+    }
+  ],
+  "#c=-123.4,-48.88,1600km": [
+    {
+      "us": {
+        "population": 0,
+        "low": 0,
+        "high": 0,
+        "later": 0,
+        "tilesLoaded": 0,
+        "tilesApproximated": 0
+      },
+      "world": 0,
+      "versions": [
+        null,
+        null
+      ]
+    }
+  ],
+  "#s=UojJ6oMKpDoIpG6E1CyChD8CfsBkCrB8DxE8BtD8BjB-C5CYjD-C": [
+    {
+      "us": {
+        "population": 47981714.51843852,
+        "low": 47874594.93659631,
+        "high": 48089608.4525954,
+        "later": 48523033.05255433,
+        "tilesLoaded": 250,
+        "tilesApproximated": 0
+      },
+      "world": 0,
+      "versions": [
+        "37bf29d082",
+        null
+      ]
+    }
+  ],
+  "#s=UmyIw8L8ExGwE_DkFLuFzD-FzBuFpDgE1BoCoB5CsFpCuCjHGvEsD3DyBjEmBGsCpEwB9FiD": [
+    {
+      "us": {
+        "population": 1426297.1598597546,
+        "low": 1392835.5554145828,
+        "high": 1463251.579859536,
+        "later": 1410289.2557877707,
+        "tilesLoaded": 112,
+        "tilesApproximated": 0
+      },
+      "world": 20508369.728320032,
+      "versions": [
+        "37bf29d082",
+        "9af7ca98ee"
+      ]
+    }
+  ],
+  "#s=Gu51lB2mkwB0DrbkRpe0L7bsIsC3I6SmCqRtFiLjJ6PtBuOlK6E&n=Manhattan&s=G-vwY8thuB00vCAAuo-Bz0vCA&n=Wyoming": [
+    {
+      "us": {
+        "population": 1673053.6066751638,
+        "low": 1672538.9999999993,
+        "high": 1678588.9999999993,
+        "later": 1644097.2631955806,
+        "tilesLoaded": 7,
+        "tilesApproximated": 0
+      },
+      "world": 0,
+      "versions": [
+        "37bf29d082",
+        null
+      ]
+    },
+    {
+      "us": {
+        "population": 577129.4250755023,
+        "low": 575507.6357769126,
+        "high": 579360.3284449525,
+        "later": 589056.1359438233,
+        "tilesLoaded": 263,
+        "tilesApproximated": 0
+      },
+      "world": 0,
+      "versions": [
+        "37bf29d082",
+        null
+      ]
+    }
+  ],
+  "#s=U2qZ2zQyCpDsHyB6GHkFyBoEqCqB2DrKVrL_B": [
+    {
+      "us": {
+        "population": 0,
+        "low": 0,
+        "high": 0,
+        "later": 0,
+        "tilesLoaded": 0,
+        "tilesApproximated": 0
+      },
+      "world": 148454900.68368205,
+      "versions": [
+        null,
+        "9af7ca98ee"
+      ]
+    }
+  ],
+  "#s=U-zWkoN6CpIkHgGwImGgKyDsLoBsJiFuB-JxGexIUnE_I9JTrLrE": [
+    {
+      "us": {
+        "population": 0,
+        "low": 0,
+        "high": 0,
+        "later": 0,
+        "tilesLoaded": 0,
+        "tilesApproximated": 0
+      },
+      "world": 737748102.7895957,
+      "versions": [
+        null,
+        "9af7ca98ee"
+      ]
+    }
+  ],
+  "#c=90.4,23.76,5km": [
+    {
+      "us": {
+        "population": 0,
+        "low": 0,
+        "high": 0,
+        "later": 0,
+        "tilesLoaded": 0,
+        "tilesApproximated": 0
+      },
+      "world": 6069160.3774092365,
+      "versions": [
+        null,
+        "9af7ca98ee"
+      ]
+    }
+  ],
+  "#s=U8CggQ68fAA02G58fA": [
+    {
+      "us": {
+        "population": 0,
+        "low": 0,
+        "high": 0,
+        "later": 0,
+        "tilesLoaded": 0,
+        "tilesApproximated": 0
+      },
+      "world": 1050529055.6750007,
+      "versions": [
+        null,
+        "9af7ca98ee"
+      ]
+    }
   ]
 }
