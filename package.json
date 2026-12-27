@@ -20,9 +20,7 @@
     "audit:world": "vite build --ssr src/count/audit-world.ts --outDir data/trial --logLevel error && node data/trial/audit-world.js"
   },
   "dependencies": {
-    "@mapbox/vector-tile": "^3.0.0",
     "maplibre-gl": "^6.23.1",
-    "pbf": "^5.2.1",
     "pmtiles": "^4.5.0"
   },
   "devDependencies": {

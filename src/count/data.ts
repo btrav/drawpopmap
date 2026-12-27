@@ -50,7 +50,7 @@ export interface Data {
 }
 
 /** Tile files to keep in memory. The next tile wanted is often in the same one. */
-const KEPT_FILES = 100;
+const KEPT_FILES = 300;
 
 /** Open a set of data files, given a way to read them. */
 export async function openData(readFile: ReadFile): Promise<Data> {

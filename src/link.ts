@@ -168,8 +168,6 @@ export function tidyName(text: string): string | undefined {
 
 /** What the same data was called in older links. */
 const RENAMED: Record<string, string> = {
-  "6db3d52f8b": "5463d54717",
-  c235956f9a: "5463d54717",
   "6a5ab34a0f": "726d814db5",
   "5b20f9a2ed": "726d814db5",
 };

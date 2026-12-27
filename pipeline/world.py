@@ -60,6 +60,7 @@ KM_SHAPE = (18_000, 36_082)
 UNIT = 10  # People are stored in tenths.
 BAND = 8  # Rows of tiles to work on at once.
 WORKERS = 4
+PACK = 48_000  # Put about this many bytes of tiles in a file. The site can have 20,000 files.
 
 
 def sin_theta(row):
@@ -364,7 +365,7 @@ def save_group(folder, group):
             files[band].seek(position)
             yield files[band].read(size)
 
-    return write_packs(folder / "tiles", group[:, 0], tiles())
+    return write_packs(folder / "tiles", group[:, 0], tiles(), PACK)
 
 
 def main():
