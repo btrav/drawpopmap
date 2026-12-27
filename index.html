@@ -13,6 +13,14 @@
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="A circle on a map around South and East Asia, with the text: Half of humanity" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      // The theme someone chose, or their device's. Here, so that the page never flashes white. See theme.ts.
+      let theme;
+      try {
+        theme = localStorage.getItem("drawpopmap-theme");
+      } catch {}
+      document.documentElement.dataset.theme = theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    </script>
     <title>DrawPopMap: draw a shape, see how many people live there</title>
     <!-- Fetch the map style while the code loads. Must be the same address as BASE_STYLE_URL. -->
     <link rel="preload" href="https://tiles.openfreemap.org/styles/positron" as="fetch" crossorigin />

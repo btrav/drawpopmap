@@ -1,7 +1,9 @@
+@import "./theme.css";
+
 body {
   margin: 0;
-  background: #fff;
-  color: #1a1a1a;
+  background: var(--surface);
+  color: var(--text);
   font-family: system-ui, sans-serif;
   line-height: 1.55;
 }
@@ -37,11 +39,11 @@ li {
 }
 
 a {
-  color: #ad1457;
+  color: var(--link);
 }
 
 :focus-visible {
-  outline: 3px solid #1a1a1a;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -54,7 +56,7 @@ table {
 th,
 td {
   padding: 0.5rem 0.75rem 0.5rem 0;
-  border-bottom: 1px solid #ccc;
+  border-bottom: 1px solid var(--rule);
   text-align: left;
   vertical-align: bottom;
 }

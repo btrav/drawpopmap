@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Where DrawPopMap’s population numbers come from, and how far to trust them." />
+    <script>
+      // The theme someone chose, or their device's. Here, so that the page never flashes white. See theme.ts.
+      let theme;
+      try {
+        theme = localStorage.getItem("drawpopmap-theme");
+      } catch {}
+      document.documentElement.dataset.theme = theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    </script>
     <title>How we count – DrawPopMap</title>
     <link rel="stylesheet" href="/src/page.css" />
   </head>

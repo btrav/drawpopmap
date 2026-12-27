@@ -1,3 +1,5 @@
+@import "./theme.css";
+
 html,
 body {
   height: 100%;
@@ -41,7 +43,7 @@ body {
   padding: 0;
   border: 2px solid var(--color);
   border-radius: 50%;
-  background: rgb(255 255 255 / 90%);
+  background: var(--surface);
   color: var(--color);
   cursor: grab;
   touch-action: none;
@@ -52,11 +54,15 @@ body {
   z-index: 2; /* Above the handle. */
   pointer-events: none;
 
+  .maplibregl-popup-tip {
+    border-top-color: var(--surface);
+  }
+
   .maplibregl-popup-content {
     padding: 0.375rem 0.75rem;
     border-radius: 0.5rem;
-    background: #fff;
-    color: #1a1a1a;
+    background: var(--surface);
+    color: var(--text);
     font: 600 1rem system-ui, sans-serif;
     pointer-events: none;
   }
@@ -67,7 +73,7 @@ body {
 }
 
 #handle:focus-visible {
-  outline: 3px solid #1a1a1a;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -106,11 +112,11 @@ body {
   width: 24rem;
   padding: 0.75rem 1rem;
   border-radius: 0.75rem;
-  background: #fff;
-  color: #1a1a1a;
+  background: var(--surface);
+  color: var(--text);
   line-height: 1.35;
   overflow-wrap: anywhere;
-  box-shadow: 0 2px 12px rgb(0 0 0 / 25%);
+  box-shadow: 0 2px 12px var(--shadow);
   pointer-events: auto;
 }
 
@@ -144,7 +150,7 @@ body {
 }
 
 #brief {
-  color: #595959;
+  color: var(--muted);
 }
 
 #note,
@@ -161,7 +167,7 @@ body {
 #detail a {
   display: inline-block;
   padding: 0.75rem 0 0.25rem;
-  color: #ad1457;
+  color: var(--link);
 }
 
 #examples {
@@ -209,7 +215,7 @@ body {
 }
 
 #panel #areas button[aria-pressed="true"] {
-  background: #eee;
+  background: var(--soft);
 }
 
 #areas .swatch {
@@ -278,9 +284,9 @@ body {
   gap: 0.375rem;
   padding: 0.375rem 0.375rem 0.375rem 1rem;
   border-radius: 1.75rem;
-  background: #fff;
-  color: #1a1a1a;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 2px 8px var(--shadow);
   pointer-events: auto;
 }
 
@@ -290,9 +296,9 @@ body {
   box-sizing: border-box;
   height: 2.5rem;
   padding: 0 0.375rem;
-  border: 1px solid #767676;
+  border: 1px solid var(--border);
   border-radius: 0.5rem;
-  background: #fff;
+  background: var(--surface);
   color: inherit;
   font: inherit;
   font-size: 1rem;
@@ -330,11 +336,11 @@ body {
   padding: 0 1.25rem;
   border: 0;
   border-radius: 99px;
-  background: #fff;
-  color: #1a1a1a;
+  background: var(--surface);
+  color: var(--text);
   font: inherit;
   font-weight: 600;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
+  box-shadow: 0 2px 8px var(--shadow);
   cursor: pointer;
   pointer-events: auto;
 }
@@ -351,7 +357,7 @@ body {
 }
 
 #panel #result :is(#actions, #name-form, #example-list) button {
-  border: 1px solid #767676;
+  border: 1px solid var(--border);
 }
 
 /* Small enough for all five buttons to fit on one row on most phones. */
@@ -372,6 +378,45 @@ body {
   min-height: 2.5rem;
   padding: 0 1rem;
   box-shadow: none;
+}
+
+#theme svg {
+  display: block;
+  width: 1.375rem;
+  margin: auto;
+  fill: none;
+  stroke: #333;
+  stroke-width: 2;
+}
+
+#theme path {
+  fill: #333;
+}
+
+/* The map's own buttons and credits. Their icons are pictures of dark lines, so flip those. */
+[data-theme="dark"] {
+  .maplibregl-ctrl-group,
+  .maplibregl-ctrl-attrib.maplibregl-compact {
+    background-color: var(--surface);
+  }
+
+  .maplibregl-ctrl-group button + button {
+    border-color: var(--rule);
+  }
+
+  .maplibregl-ctrl-group button :is(.maplibregl-ctrl-icon, svg),
+  .maplibregl-ctrl-attrib-button {
+    filter: invert(1);
+  }
+
+  .maplibregl-ctrl-attrib {
+    background-color: rgb(30 33 38 / 85%);
+    color: var(--text);
+
+    a {
+      color: var(--text);
+    }
+  }
 }
 
 #search {
@@ -399,15 +444,15 @@ body:has(#buttons.drawing) #search {
   padding: 0.625rem;
   border: 0;
   border-radius: 99px;
-  background: #fff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+  background: var(--surface);
+  box-shadow: 0 1px 4px var(--shadow);
   cursor: pointer;
 }
 
 #search-open svg {
   display: block;
   fill: none;
-  stroke: #222;
+  stroke: var(--text);
   stroke-width: 2.25;
   stroke-linecap: round;
 }
@@ -415,8 +460,8 @@ body:has(#buttons.drawing) #search {
 #search-form {
   overflow: hidden;
   border-radius: 1.375rem;
-  background: #fff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+  background: var(--surface);
+  box-shadow: 0 1px 4px var(--shadow);
 }
 
 #search-input {
@@ -438,7 +483,7 @@ body:has(#buttons.drawing) #search {
 
 #search-list li {
   padding: 0.625rem 1rem;
-  border-top: 1px solid #ddd;
+  border-top: 1px solid var(--rule);
 }
 
 #search-list li:has(button) {
@@ -458,21 +503,21 @@ body:has(#buttons.drawing) #search {
 }
 
 #search-list button:hover {
-  background: #f3f3f3;
+  background: var(--soft);
 }
 
 #search-list span {
-  color: #555;
+  color: var(--muted);
   font-weight: 400;
 }
 
 #search :focus-visible {
-  outline: 3px solid #1565c0;
+  outline: 3px solid var(--focus);
   outline-offset: -3px;
 }
 
 #panel :focus-visible {
-  outline: 3px solid #1a1a1a;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 

@@ -21,6 +21,7 @@ import { addPoints, moveOutline } from "./move";
 import { regionOf } from "./region";
 import { describe, describeDot, hasEstimate, type Counts, type Result } from "./result";
 import { centerOf, outlineOf, sizeOf, withCenter, type Shape, type Sized } from "./shape";
+import { areaColor, areaVariable, colorsOf, haloColor, isDark, recolor, themeButton, themed } from "./theme";
 
 // Without this, the production build leaves out the file that MapLibre loads tiles with.
 setWorkerUrl(workerUrl);
@@ -221,14 +222,28 @@ function openMap(): void {
   if (region) unitSelect.value = region.unit;
   const map = new Map({
     container: "map",
-    style: BASE_STYLE_URL,
     ...(linked
       ? { bounds: edges(linked.shapes.flatMap((shape) => outlineOf(shape)!)), fitBoundsOptions: { padding: firstPadding(), maxZoom: 17 } }
       : region?.center
         ? { center: region.center, zoom: 4 }
         : { bounds, fitBoundsOptions: { padding: 24 } }),
   });
+  let mapColors: ReturnType<typeof colorsOf> = [];
+  map.setStyle(BASE_STYLE_URL, {
+    transformStyle: (_, style) => {
+      mapColors = colorsOf(style);
+      return themed(style);
+    },
+  });
   map.addControl(new NavigationControl({ showCompass: false }));
+  map.addControl(
+    themeButton(() => {
+      if (!styleLoaded) return;
+      recolor(map, mapColors);
+      map.setPaintProperty("shape-name", "text-halo-color", haloColor());
+      drawAreas();
+    }),
+  );
 
   let styleLoaded = false;
   map.on("error", ({ error }) => {
@@ -288,7 +303,7 @@ function openMap(): void {
   /** Put the areas on the map, with their names if there are several. */
   const drawAreas = () => {
     const features = entries.filter((entry) => entry !== held).flatMap((entry): Feature[] => {
-      const properties = { color: COLORS[entry.slot]!, name: nameOf(entry), chosen: entry === chosen };
+      const properties = { color: areaColor(entry.slot), name: nameOf(entry), chosen: entry === chosen };
       const { outline } = entry;
       const area: Feature = {
         type: "Feature",
@@ -316,7 +331,7 @@ function openMap(): void {
       return dots.dots.map(({ at, people }) => ({
         type: "Feature",
         // The area of a dot shows its people. The radius is in pixels at zoom 0, where the world is 512 wide.
-        properties: { color: COLORS[slot]!, people, zoom: dots.zoom, isRough: dots.isRough, lng: at[0], lat: at[1], radius: (DOT_SIZE * Math.min(1.5, Math.sqrt(people / busy)) * 512) / 2 ** dots.zoom },
+        properties: { color: areaColor(slot), people, zoom: dots.zoom, isRough: dots.isRough, lng: at[0], lat: at[1], radius: (DOT_SIZE * Math.min(1.5, Math.sqrt(people / busy)) * 512) / 2 ** dots.zoom },
         geometry: { type: "Point", coordinates: at },
       }));
     });
@@ -394,7 +409,7 @@ function openMap(): void {
         const { found, failed, slot } = entry;
         const button = document.createElement("button");
         button.type = "button";
-        button.style.setProperty("--color", COLORS[slot]!);
+        button.style.setProperty("--color", areaVariable(slot));
         button.style.setProperty("--share", `${((found?.people ?? 0) / most) * 100}%`);
         button.setAttribute("aria-pressed", String(entry === chosen));
         const number = found?.title.replace(/ (people|person|here)$/, "");
@@ -437,7 +452,7 @@ function openMap(): void {
     if (entries.length && isCounted) setLink(link);
 
     panel.classList.remove("drawing", "stroke");
-    if (chosen) handle.show({ ...chosen, color: COLORS[chosen.slot]!, name: several ? nameOf(chosen) : "this area", named: several });
+    if (chosen) handle.show({ ...chosen, color: areaVariable(chosen.slot), name: several ? nameOf(chosen) : "this area", named: several });
     else handle.hide();
     result.classList.toggle("several", several);
     exampleBox.hidden = entries.length > 0;
@@ -743,7 +758,7 @@ function openMap(): void {
       held = entry;
       drawing = "move";
       target = undefined;
-      moving = drawMoving(map, COLORS[entry.slot]!);
+      moving = drawMoving(map, areaColor(entry.slot));
       moving.show(entry.outline);
       stopDrawing = moving.remove;
       drawAreas();
@@ -844,7 +859,7 @@ function openMap(): void {
     show({ title, brief });
     const view = map.getBounds();
     prepare([view.getWest(), view.getSouth(), view.getEast(), view.getNorth()]);
-    return COLORS[adding ? freeSlot() : 0]!;
+    return areaColor(adding ? freeSlot() : 0);
   };
 
   const startLine = () => {
@@ -1006,6 +1021,7 @@ function openMap(): void {
       const several = entries.length > 1;
       const { title, comparison } = entries[0]!.found!;
       const blob = await makePicture(map.getStyle(), edges(entries.flatMap(({ outline }) => outline)), {
+        dark: isDark(),
         title: several ? headline.textContent! : title,
         lines: several ? entries.map((entry) => `${nameOf(entry)}: ${entry.found!.title}`) : comparison ? [comparison] : [],
         credit: `Map: OpenFreeMap © OpenMapTiles, data from OpenStreetMap. People: ${[
@@ -1163,7 +1179,7 @@ function openMap(): void {
         "text-allow-overlap": true,
         "text-ignore-placement": true,
       },
-      paint: { "text-color": ["get", "color"], "text-halo-color": "#fff", "text-halo-width": 2 },
+      paint: { "text-color": ["get", "color"], "text-halo-color": haloColor(), "text-halo-width": 2 },
     });
     if (location.hash.length > 1) openLink(readLink(location.hash));
     else render("");
