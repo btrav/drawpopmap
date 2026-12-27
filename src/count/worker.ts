@@ -27,7 +27,7 @@ export type Request =
   | ({ type: "load"; isNew: boolean } & Place);
 export type Reply = { id: number; found: Counts | Dots } | { id: number; error: string };
 
-const NOBODY: Count = { population: 0, low: 0, high: 0, tilesLoaded: 0, tilesApproximated: 0 };
+const NOBODY: Count = { population: 0, low: 0, high: 0, later: 0, tilesLoaded: 0, tilesApproximated: 0 };
 
 /** Opens a set of data when it is first needed, and again after a failure. */
 function opener(folder: string) {

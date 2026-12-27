@@ -10,6 +10,7 @@ LEAF = 12  # Zoom of the tiles.
 GRID_BITS = 24  # Corners snap to a 2^24 world grid: under 2.4 m on the ground.
 TILE_SIZE = 2 ** (GRID_BITS - LEAF)  # Grid units along one side of a tile.
 OFFICIAL = ROOT / "pipeline" / "official_2020.csv"
+GROWTH = DATA / "prepared" / "growth.npy"  # How much each block grew by July 2025.
 
 # Census codes for the 50 states, DC and Puerto Rico, with the folder names of the official counts.
 STATES = {

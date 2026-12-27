@@ -109,7 +109,7 @@ test("totals are only downloaded for regions on the line, and the count is the s
   expect(asked.length).toBe(2);
 
   const wide = await tilesFor(box(1030.5, 1500.5, 1300.5, 1900.5));
-  expect(wide).toEqual({ inside: 156.5, cut: [] });
+  expect(wide).toEqual({ inside: 156.5, laterInside: 0, cut: [] });
   expect((await tilesFor(box(200.5, 200.5, 300.5, 300.5))).inside).toBe(0);
   expect(asked.length).toBe(2);
 });

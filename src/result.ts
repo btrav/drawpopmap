@@ -50,12 +50,15 @@ export function describe(us: Count, world?: number): Result {
   const lowest = Math.floor(us.low + 1e-6);
   const highest = Math.ceil(us.high - 1e-6);
   const range = highest > lowest ? ` It could be anywhere from ${exact(lowest)} to ${exact(highest)}, ${CUT}. ${EXTREMES}` : "";
+  const growth = (us.later / us.population - 1) * 100;
+  const change = growth >= 0.05 ? `, up ${growth.toFixed(1)}%` : growth <= -0.05 ? `, down ${(-growth).toFixed(1)}%` : "";
+  const later = us.later >= 0.5 && us.population >= 0.5 ? [`July 2025 estimate${hasEstimate(world) ? " for the US part" : ""}: ${exact(us.later)}${change}.`] : [];
   if (!hasEstimate(world)) {
     // Among US homes, an empty shape is empty. Anywhere else, the data may have missed someone.
     if (world !== undefined && highest === 0 && !us.tilesLoaded) {
       return { title: "Nobody recorded here", lines: ["Outside the US, small settlements can be missing from the data."] };
     }
-    return { title: people(exact(us.population)), lines: [`This is from the 2020 Census.${range}`] };
+    return { title: people(exact(us.population)), lines: [`This is from the 2020 Census.${range}`, ...later] };
   }
 
   const found = ERRORS.find((e) => world >= e.people);
@@ -73,6 +76,7 @@ export function describe(us: Count, world?: number): Result {
     title: people(exact(counted + estimated)),
     lines: [
       `In the US: ${exact(counted)}, from the 2020 Census.${range}`,
+      ...later,
       `Elsewhere: ${exact(estimated)}, a 2020 estimate and not a census count. ${trust}`,
     ],
   };

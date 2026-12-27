@@ -5,7 +5,8 @@ import type { Grid } from "./count";
  * Read a totals file: how many people live in each tile.
  *
  * It is gzip data. Inside, numbers are little-endian: the zoom, the number of tiles n, then n
- * steps from each tile key to the next, then n values of people x `unit`.
+ * steps from each tile key to the next, then n values of people x `unit`. The US
+ * files have n more, for July 2025.
  */
 export async function readTotals(zipped: Uint8Array<ArrayBuffer>, unit = 1000): Promise<Grid> {
   const bytes = await unzip(zipped, "The totals file");
@@ -13,7 +14,7 @@ export async function readTotals(zipped: Uint8Array<ArrayBuffer>, unit = 1000): 
   const header = new DataView(bytes.buffer);
   const zoom = header.getUint32(0, true);
   const n = header.getUint32(4, true);
-  if (zoom > 16 || bytes.length !== 8 + 8 * n) {
+  if (zoom > 16 || (bytes.length !== 8 + 8 * n && bytes.length !== 8 + 12 * n)) {
     throw new Error("The totals file is damaged: its size doesn't match its contents");
   }
 
@@ -31,5 +32,6 @@ export async function readTotals(zipped: Uint8Array<ArrayBuffer>, unit = 1000): 
     keys[i] = key;
     thousandths[i] = (people[i]! * 1000) / unit;
   }
-  return { zoom, keys, thousandths };
+  const later = bytes.length > 8 + 8 * n ? readNumbers(bytes, 8 + 8 * n, n) : undefined;
+  return { zoom, keys, thousandths, later: later && (unit === 1000 ? later : Float64Array.from(later, (people) => (people * 1000) / unit)) };
 }
