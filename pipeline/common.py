@@ -11,7 +11,7 @@ GRID_BITS = 24  # Corners snap to a 2^24 world grid: under 2.4 m on the ground.
 TILE_SIZE = 2 ** (GRID_BITS - LEAF)  # Grid units along one side of a tile.
 OFFICIAL = ROOT / "pipeline" / "official_2020.csv"
 
-# Census codes for the 50 states and DC, with the folder names used for the official counts.
+# Census codes for the 50 states, DC and Puerto Rico, with the folder names of the official counts.
 STATES = {
     "01": "Alabama", "02": "Alaska", "04": "Arizona", "05": "Arkansas", "06": "California",
     "08": "Colorado", "09": "Connecticut", "10": "Delaware", "11": "District_of_Columbia",
@@ -24,6 +24,7 @@ STATES = {
     "42": "Pennsylvania", "44": "Rhode_Island", "45": "South_Carolina", "46": "South_Dakota",
     "47": "Tennessee", "48": "Texas", "49": "Utah", "50": "Vermont", "51": "Virginia",
     "53": "Washington", "54": "West_Virginia", "55": "Wisconsin", "56": "Wyoming",
+    "72": "Puerto_Rico",
 }  # fmt: skip
 
 

@@ -1,6 +1,6 @@
 """Download the Census files for one or more states, or carry on after a failure.
 
-Usage: python pipeline/download.py 08 42     (or "us" for the 50 states and DC)
+Usage: python pipeline/download.py 08 42     (or "us" for the 50 states, DC and Puerto Rico)
        python pipeline/download.py --official   (rebuilds official_2020.csv)
 
 Every zip is tested, then its address, size and SHA-256 are recorded in sources.csv. Once
@@ -115,11 +115,11 @@ def build_official():
     """
     folder = DATA / "raw" / "official"
     jobs = {f"{PL94}/National/us2020.npl.zip": folder / "us2020.npl.zip"}
-    folders = [f"{PL94}/{name}/" for name in STATES.values()]
-    with ThreadPoolExecutor(CONNECTIONS) as pool:
-        for url, page in zip(folders, pool.map(read_page, folders)):
-            name = re.search(r'href="(\w\w2020\.pl\.zip)"', page)[1]
-            jobs[url + name] = folder / name
+    known = {url.rpartition("/")[0] + "/": url for url in read_sources() if url.startswith(PL94)}
+    for name in STATES.values():
+        at = f"{PL94}/{name}/"
+        url = known.get(at) or at + re.search(r'href="(\w\w2020\.pl\.zip)"', read_page(at))[1]
+        jobs[url] = folder / url.rpartition("/")[2]
     fetch_all(jobs)
 
     rows = {}
@@ -135,9 +135,10 @@ def build_official():
                     continue
                 # State rows are in both the national and the state file, and must agree.
                 assert rows.setdefault(code, (f[86], int(f[90])))[1] == int(f[90]), code
+    # The national count leaves out Puerto Rico.
     for parent, length in [("us", 2), *((s, 5) for s in STATES)]:
         parts = [p for c, (_, p) in rows.items() if len(c) == length and c != "us"
-                 and (parent == "us" or c[:2] == parent)]  # fmt: skip
+                 and (c != "72" if parent == "us" else c[:2] == parent)]  # fmt: skip
         assert sum(parts) == rows[parent][1], f"{parent} does not add up"
     with open(OFFICIAL, "w", newline="") as f:
         out = csv.writer(f, lineterminator="\n")

@@ -19,7 +19,7 @@ const usPlaces = read(US_PLACES);
 const countries = read(COUNTRIES);
 
 /** People on Earth in 2020: the world grid plus the US Census. */
-const EVERYONE = 7_505_009_980 + 331_449_281;
+const EVERYONE = 7_501_738_416 + 334_735_155;
 /** From here up, a share of everyone says more than a country does. */
 const SHARE_FROM = 300_000_000;
 /** How far a place may be from the number, as a share of it. */

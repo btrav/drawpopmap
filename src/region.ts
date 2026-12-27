@@ -27,6 +27,7 @@ export const US_BOXES = [
   [-161, 18.8, -154.5, 22.5], // Hawaii
   [-180, 51, -129.8, 71.6], // Alaska
   [173, 51, 180, 54], // Alaska past the 180 degree line
+  [-68, 17.8, -65.2, 18.6], // Puerto Rico
 ] as const;
 
 /** Whether a box may have US blocks in it. It can be in any copy of the world. */

@@ -151,8 +151,8 @@ def draw_countries(outlines):
 def draw_us():
     """Save a 1 km picture of the US: 0 outside, 1 inside, 2 close to the edge.
 
-    This is the outline of the 50 states and DC from the same edition as the blocks, including
-    their waters, so it holds every block. Puerto Rico and other territories stay in the grid.
+    This is the outline of the 50 states, DC and Puerto Rico from the same edition as the blocks,
+    including their waters, so it holds every block. The other territories stay in the grid.
     """
     path = f"/vsizip/{RAW / 'tl_2020_us_state.zip'}"
     _, _, shapes, (codes,) = pyogrio.raw.read(path, columns=["STATEFP"])

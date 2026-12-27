@@ -1,6 +1,6 @@
 """Turn 2020 Census blocks into map tiles that the browser can count from.
 
-Usage: python pipeline/prepare.py 08     (or "us" for the 50 states and DC)
+Usage: python pipeline/prepare.py 08     (or "us" for the 50 states, DC and Puerto Rico)
 
 Reads data/raw/blocks_<state>/ and data/raw/water_<state>/ (see download.py), saves each
 finished state in data/prepared/, then runs package.py to write public/data/. States that
