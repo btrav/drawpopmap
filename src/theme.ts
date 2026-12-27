@@ -30,7 +30,7 @@ function darken(color: string, { id, type }: LayerSpecification, property: strin
   let wanted = 0.13 + (1 - light) * 0.5;
   if (property === "text-halo-color") wanted = 0.08;
   else if (type === "symbol") wanted = 0.95 - light * 0.4;
-  else if (type === "line") wanted = light > 0.8 ? 0.2 + (light - 0.83) * 0.7 : 0.45; // Roads and borders.
+  else if (type === "line") wanted = light > 0.8 ? 0.2 + (light - 0.83) * 0.7 : 0.72 - light * 0.45; // Roads and borders.
   const channels = [r!, g!, b!].map((n) => Math.round(Math.min(255, Math.max(0, n + (wanted - light) * 255))));
   return `rgba(${channels.join()},${alpha})`;
 }

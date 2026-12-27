@@ -2,6 +2,7 @@ import type { Feature } from "geojson";
 import { Map, NavigationControl, Popup, setWorkerUrl, type ExpressionSpecification, type GeoJSONSource } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { COLORS, overlapNote, sideBySide } from "./areas";
+import { showRegions } from "./borders";
 import { boxBetween } from "./box";
 import { circleOutline, type Point, type Unit } from "./circle";
 import { edges, findDots, findPeople, loadTiles, prepare } from "./client";
@@ -230,7 +231,8 @@ function openMap(): void {
   });
   let mapColors: ReturnType<typeof colorsOf> = [];
   map.setStyle(BASE_STYLE_URL, {
-    transformStyle: (_, style) => {
+    transformStyle: (_, original) => {
+      const style = showRegions(original);
       mapColors = colorsOf(style);
       return themed(style);
     },
