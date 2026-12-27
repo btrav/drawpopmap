@@ -240,7 +240,8 @@ export function start(): void {
 function openMap(): void {
   const linked = readLink(location.hash);
   const corners = linked && framesOf(linked.shapes);
-  const region = WORLD_URL ? regionOf(Intl.DateTimeFormat().resolvedOptions().timeZone) : undefined;
+  const home = regionOf(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const region = WORLD_URL ? home : undefined;
   if (region) unitSelect.value = region.unit;
   const map = new Map({
     container: "map",
@@ -425,11 +426,10 @@ function openMap(): void {
     }
   };
 
-  const unitOf = (shape: Shape): Unit => ("circle" in shape ? shape.circle.unit : "box" in shape ? shape.box.unit : unit());
   /** Square meters. */
   const extentOf = ({ outline, place }: Entry) => (place ? place.km2 * 1e6 : areaOf(outline));
   /** How big an area is, in words. */
-  const sizeInWords = (entry: Entry) => areaInWords(extentOf(entry), unitOf(entry.shape));
+  const sizeInWords = (entry: Entry) => areaInWords(extentOf(entry), home.areaUnit);
 
   /** List the areas with their numbers. */
   const listAreas = () => {
@@ -452,7 +452,7 @@ function openMap(): void {
         button.setAttribute("aria-pressed", String(entry === chosen));
         const number = found?.title.replace(/ (people|person|here)$/, "");
         const name = part("name", nameOf(entry));
-        name.append(part("size", sizeInWords(entry).replace(/ (?!\()/g, "\u00a0"))); // Only break between the units.
+        name.append(part("size", sizeInWords(entry)));
         button.append(
           part("swatch"),
           name,
@@ -645,9 +645,9 @@ function openMap(): void {
 
   /** What is behind the Details button. */
   const detailsOf = (entry: Entry): string[] => {
-    const { shape, found } = entry;
+    const { found } = entry;
     if (!found) return [];
-    return [describeDensity(extentOf(entry), unitOf(shape), found.people, found.isEstimate), ...found.lines];
+    return [describeDensity(extentOf(entry), home.areaUnit, found.people, found.isEstimate), ...found.lines];
   };
 
   /** What to show for the people counted in an outline. */
@@ -1156,7 +1156,8 @@ function openMap(): void {
       const blob = await makePicture(map.getStyle(), edges(entries.flatMap(frameFor)), {
         dark: isDark(),
         title: several ? headline.textContent! : titleOf(entries[0]!),
-        lines: several ? entries.map(lineFor) : [comparison, sizeInWords(entries[0]!)].filter((line) => !!line) as string[],
+        lines: several ? entries.map(lineFor) : comparison ? [comparison] : [],
+        small: several ? undefined : sizeInWords(entries[0]!),
         credit: `Map: OpenFreeMap © OpenMapTiles, data from OpenStreetMap. People: ${[
           entries.some(({ found }) => found!.lines.some((line) => line.includes("2020 Census"))) && "2020 Census",
           entries.some(({ found }) => found!.isEstimate) && "GHS-POP, European Commission, CC BY 4.0",

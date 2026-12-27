@@ -4,7 +4,10 @@ import { ZONES } from "./zones";
 export interface Region {
   /** Where to start the map, or nothing for the usual US view. */
   center?: [lng: number, lat: number];
+  /** For the size of circles and boxes. */
   unit: Unit;
+  /** For the area of a shape: square miles in the US, and square km anywhere else or if we can't tell. */
+  areaUnit: Unit;
 }
 
 /**
@@ -17,8 +20,9 @@ export function regionOf(timeZone: string | undefined): Region {
   const name = ` ${rest.join("/")}:`;
   const at = cities.indexOf(name);
   const found = at < 0 ? null : /^(-?\d+),(-?\d+)([um]?) /.exec(cities.slice(at + name.length));
-  if (!found || found[3] === "u") return { unit: "miles" };
-  return { center: [Number(found[2]), Number(found[1])], unit: found[3] === "m" ? "miles" : "km" };
+  if (!found) return { unit: "miles", areaUnit: "km" };
+  if (found[3] === "u") return { unit: "miles", areaUnit: "miles" };
+  return { center: [Number(found[2]), Number(found[1])], unit: found[3] === "m" ? "miles" : "km", areaUnit: "km" };
 }
 
 /** Boxes with every US block that has people, as [west, south, east, north]. */

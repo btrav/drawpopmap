@@ -11,6 +11,8 @@ export interface Caption {
   title: string;
   /** Smaller lines below the title. */
   lines: string[];
+  /** A last, much smaller line. */
+  small?: string;
   credit: string;
   /** Whether the words go on a dark background. */
   dark: boolean;
@@ -48,7 +50,7 @@ export async function makePicture(
   const title = wrap(caption.title, wide, measure);
   write("400 38px", "#000");
   const lines = caption.lines.flatMap((line) => wrap(line, wide, measure));
-  const top = HEIGHT - (MARGIN + title.length * 74 + lines.length * 52 + 150);
+  const top = HEIGHT - (MARGIN + title.length * 74 + lines.length * 52 + (caption.small ? 40 : 0) + 150);
 
   const box = document.createElement("div");
   // A map needs a place on the page, but nobody should see this one.
@@ -84,6 +86,10 @@ export async function makePicture(
   for (const line of title) context.fillText(line, MARGIN, (y += 74) - 26);
   write("400 38px", caption.dark ? "#ddd" : "#333");
   for (const line of lines) context.fillText(line, MARGIN, (y += 52) - 14);
+  if (caption.small) {
+    write("400 26px", caption.dark ? "#b8b8b8" : "#555");
+    context.fillText(caption.small, MARGIN, (y += 40) - 12);
+  }
   write("700 34px", caption.dark ? "#ff8ab5" : "#c2185b");
   context.fillText("benjamintravis.com/drawpopmap", MARGIN, HEIGHT - 84);
   write("400 20px", caption.dark ? "#b8b8b8" : "#555");
