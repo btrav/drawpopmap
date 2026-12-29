@@ -7,7 +7,7 @@ import { showRegions } from "./borders";
 import { boxBetween } from "./box";
 import { circleOutline, type Point, type Unit } from "./circle";
 import { edges, findDots, findPeople, loadTiles, prepare } from "./client";
-import { BACKUP_URL, BASE_STYLE_URL, DATA_SET, WORLD_URL } from "./config";
+import { BASE_STYLE_URL, DATA_SET, WORLD_URL } from "./config";
 import { compare } from "./compare";
 import { signedArea } from "./count/area";
 import { GRID_SIZE, isWiderThanWorld, toGrid, toOutline } from "./count/count";
@@ -293,7 +293,7 @@ function openMap(): void {
   let isBackup = false; // Whether the simple map is showing.
   whenDown(map, OWN_SOURCES, async () => {
     try {
-      const backup = await loadBackup(BACKUP_URL);
+      const backup = await loadBackup();
       isBackup = true;
       mapColors = colorsOf(backup);
       map.once("style.load", () => {

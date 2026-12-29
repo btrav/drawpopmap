@@ -4,6 +4,7 @@
  */
 import type { ExpressionSpecification, LayerSpecification, Map, StyleSpecification } from "maplibre-gl";
 import { unzip } from "./count/bytes";
+import { loadFile } from "./files";
 
 /** A line or ring: each corner as the steps east and north from the one before. */
 type Line = number[];
@@ -99,10 +100,8 @@ export function backupStyle(file: BackupFile): StyleSpecification {
   };
 }
 
-export async function loadBackup(url: string): Promise<StyleSpecification> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`The backup map gave ${response.status}`);
-  const bytes = await unzip(new Uint8Array(await response.arrayBuffer()), "The backup map");
+export async function loadBackup(): Promise<StyleSpecification> {
+  const bytes = await unzip(await loadFile("backup-map.bin"), "The backup map");
   return backupStyle(JSON.parse(new TextDecoder().decode(bytes)) as BackupFile);
 }
 

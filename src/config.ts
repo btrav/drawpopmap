@@ -1,8 +1,17 @@
 /** Free OpenStreetMap-based background map, no key needed. https://openfreemap.org */
 export const BASE_STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
 
-/** Our own simple map, for when that one is down. */
-export const BACKUP_URL = `${import.meta.env.BASE_URL}backup-map.bin`;
+/** Set in vite.config.ts. */
+declare const FILES_VERSION: string;
+
+/**
+ * Where the borders, the place search and the backup map are. They come with the page too, but traffic
+ * from Cloudflare is free and GitHub Pages has a monthly limit. See worker/files.ts.
+ */
+export const FILE_URLS = [
+  ...(import.meta.env.PROD ? [`https://drawpopmap-files.benjamintravis.com/${FILES_VERSION}/`] : []),
+  import.meta.env.BASE_URL,
+];
 
 interface DataSet {
   folder: string;
