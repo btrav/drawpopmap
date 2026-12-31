@@ -1,5 +1,6 @@
 import type { Point } from "./circle";
 import { unzip } from "./count/bytes";
+import { loadFile } from "./files";
 
 /** What public/search.bin holds. Places go from the most people to the fewest. */
 export interface PlaceList {
@@ -108,10 +109,9 @@ let loading: Promise<(typed: string) => Match[]> | undefined;
 
 /** Load the list, once. */
 export function loadPlaces(): Promise<(typed: string) => Match[]> {
-  loading ??= fetch(`${import.meta.env.BASE_URL}search.bin`)
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`The list of places didn't load: ${response.status}`);
-      const bytes = await unzip(new Uint8Array(await response.arrayBuffer()), "The list of places");
+  loading ??= loadFile("search.bin")
+    .then(async (zipped) => {
+      const bytes = await unzip(zipped, "The list of places");
       return makeSearch(JSON.parse(new TextDecoder().decode(bytes)) as PlaceList);
     })
     .catch((error: unknown) => {

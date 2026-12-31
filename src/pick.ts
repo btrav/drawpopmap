@@ -6,6 +6,7 @@ import type { Point } from "./circle";
 import { signedArea } from "./count/area";
 import { unzip } from "./count/bytes";
 import { toOutline } from "./count/count";
+import { loadFile } from "./files";
 import type { Counts } from "./result";
 
 export interface Place {
@@ -125,9 +126,7 @@ export function nearbyFiles({ cell, sets, runs }: PlaceIndex, [lng, lat]: Point)
 }
 
 async function load<T>(name: string): Promise<T> {
-  const response = await fetch(`${import.meta.env.BASE_URL}places/${name}.bin`);
-  if (!response.ok) throw new Error(`The borders of ${name} didn't load: ${response.status}`);
-  return JSON.parse(new TextDecoder().decode(await unzip(new Uint8Array(await response.arrayBuffer()), name))) as T;
+  return JSON.parse(new TextDecoder().decode(await unzip(await loadFile(`places/${name}.bin`), name))) as T;
 }
 
 /** Runs something once for each name, and again after a failure. */
@@ -146,7 +145,7 @@ function once<T>(get: (name: string) => Promise<T>): (name: string) => Promise<T
 
 const loaded = new Map<string, Place>();
 const loadIndex = once((name) => load<PlaceIndex>(name));
-const loadFile = once(async (name) => {
+const loadCountry = once(async (name) => {
   const places = readPlaces(await load<PlaceFile>(name));
   for (const place of places) loaded.set(place.id, place);
   return places;
@@ -157,7 +156,7 @@ export const getPlace = (id: string) => loaded.get(id);
 
 /** Load a place, or nothing if there is none with that code. */
 export async function loadPlace(id: string): Promise<Place | undefined> {
-  await loadFile(fileOf(id));
+  await loadCountry(fileOf(id));
   return getPlace(id);
 }
 
@@ -195,7 +194,7 @@ export async function placesAt(spot: Point, reach: number): Promise<Place[]> {
   const index = await loadIndex("index");
   const load = async (points: Point[]) => {
     const names = new Set(points.flatMap((point) => nearbyFiles(index, point)));
-    return (await Promise.all([...names].map(loadFile))).flat();
+    return (await Promise.all([...names].map(loadCountry))).flat();
   };
   // Simple borders can overlap a little. Go by the smallest place, whose own border is the most exact.
   const inside = (await load([spot])).filter((place) => holds(place, spot)).sort((a, b) => a.km2 - b.km2);

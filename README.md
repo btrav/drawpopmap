@@ -62,12 +62,15 @@ These are estimates, made by spreading census totals over buildings seen by sate
 
 `.github/workflows/publish.yml` publishes the site to GitHub Pages after every change to `main`. To undo a bad change, revert it on `main`.
 
-The data is too big for GitHub Pages, so two Cloudflare Workers serve it as plain files: `drawpopmap-us` and `drawpopmap-world`, each at that name on `benjamintravis.com`. They run no code, so [requests are free and unlimited](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/), even on the Workers Free plan. That plan allows 20,000 files in each, which is why the pipeline packs neighboring tiles together. To publish new data, use the settings in [`worker/`](worker/):
+The data is too big for GitHub Pages, so Cloudflare Workers serve it as plain files: `drawpopmap-us` and `drawpopmap-world`, each at that name on `benjamintravis.com`. They run no code, so [requests are free and unlimited](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/), even on the Workers Free plan. That plan allows 20,000 files in each, which is why the pipeline packs neighboring tiles together. To publish new data, use the settings in [`worker/`](worker/):
 
 ```sh
 npx wrangler deploy --config worker/us.jsonc
 npx wrangler deploy --config worker/world.jsonc
+node worker/files.ts && npx wrangler deploy --config worker/files.jsonc
 ```
+
+A third, `drawpopmap-files`, has the borders, the place search and the backup map, to spare the monthly traffic limit of GitHub Pages. Publish it after any of those change. If you forget, or if it is down, the page uses the copies that come with it.
 
 To undo that, choose an earlier version under Deployments in the Worker's Cloudflare page. If the format of the files changed too, put back the site and the data together.
 
