@@ -2,11 +2,12 @@ import type { Feature, MultiPolygon } from "geojson";
 import { Map, NavigationControl, Popup, setWorkerUrl, type ExpressionSpecification, type GeoJSONSource } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { COLORS, overlapNote, sideBySide } from "./areas";
+import { keepLayers, loadBackup, whenDown } from "./backup";
 import { showRegions } from "./borders";
 import { boxBetween } from "./box";
 import { circleOutline, type Point, type Unit } from "./circle";
 import { edges, findDots, findPeople, loadTiles, prepare } from "./client";
-import { BASE_STYLE_URL, DATA_SET, WORLD_URL } from "./config";
+import { BACKUP_URL, BASE_STYLE_URL, DATA_SET, WORLD_URL } from "./config";
 import { compare } from "./compare";
 import { signedArea } from "./count/area";
 import { GRID_SIZE, isWiderThanWorld, toGrid, toOutline } from "./count/count";
@@ -250,6 +251,9 @@ function firstAreaUnit(usual: Unit): Unit {
   return usual;
 }
 
+/** What the page itself puts on the map. */
+const OWN_SOURCES = ["coverage", "shape", "dots", "square"];
+
 function openMap(): void {
   const linked = readLink(location.hash);
   const corners = linked && framesOf(linked.shapes);
@@ -284,9 +288,24 @@ function openMap(): void {
   );
 
   let styleLoaded = false;
-  map.on("error", ({ error }) => {
-    console.error(error);
-    if (!styleLoaded) show({ title: "The map couldn't load", brief: "Check your connection and reload the page." });
+  map.on("error", ({ error }) => console.error(error));
+
+  let isBackup = false; // Whether the simple map is showing.
+  whenDown(map, OWN_SOURCES, async () => {
+    try {
+      const backup = await loadBackup(BACKUP_URL);
+      isBackup = true;
+      mapColors = colorsOf(backup);
+      map.once("style.load", () => {
+        if (styleLoaded) drawAreas(); // In case they changed in the moment without a style.
+      });
+      // MapLibre would wait for the first style before changing to another one, and it may never come.
+      const old = styleLoaded ? map.getStyle() : undefined;
+      map.setStyle(keepLayers(old, themed(backup), OWN_SOURCES), { diff: false });
+    } catch (error) {
+      console.error(error);
+      if (!styleLoaded) show({ title: "The map couldn't load", brief: "Check your connection and reload the page." });
+    }
   });
 
   /** Call `then` as soon as the screen shows what `drawAreas` last put on the map. */
@@ -364,7 +383,7 @@ function openMap(): void {
       };
       return entries.length > 1 ? [area, label] : [area];
     });
-    map.getSource<GeoJSONSource>("shape")!.setData({ type: "FeatureCollection", features });
+    map.getSource<GeoJSONSource>("shape")?.setData({ type: "FeatureCollection", features });
     drawDots();
   };
 
@@ -382,7 +401,7 @@ function openMap(): void {
         geometry: { type: "Point", coordinates: at },
       }));
     });
-    map.getSource<GeoJSONSource>("dots")!.setData({ type: "FeatureCollection", features });
+    map.getSource<GeoJSONSource>("dots")?.setData({ type: "FeatureCollection", features });
   };
 
   /** Says how many people a dot stands for. */
@@ -390,7 +409,7 @@ function openMap(): void {
   const closeDot = () => {
     if (!dotTip.isOpen()) return;
     dotTip.remove();
-    map.getSource<GeoJSONSource>("square")!.setData({ type: "FeatureCollection", features: [] });
+    map.getSource<GeoJSONSource>("square")?.setData({ type: "FeatureCollection", features: [] });
   };
 
   /** The dot at or near a spot on the screen. */
@@ -418,7 +437,7 @@ function openMap(): void {
     const size = GRID_SIZE / 2 ** zoom;
     const [left, top] = toGrid(lng, lat).map((n) => Math.floor(n / size) * size) as [number, number];
     const corners = toOutline([left, top, left + size, top, left + size, top + size, left, top + size]);
-    map.getSource<GeoJSONSource>("square")!.setData({
+    map.getSource<GeoJSONSource>("square")?.setData({
       type: "Feature",
       properties: { color },
       geometry: { type: "Polygon", coordinates: [[...corners, corners[0]!]] },
@@ -1187,7 +1206,7 @@ function openMap(): void {
         title: several ? headline.textContent! : titleOf(entries[0]!),
         lines: several ? entries.map(lineFor) : comparison ? [comparison] : [],
         small: several ? undefined : sizeInWords(entries[0]!),
-        credit: `Map: OpenFreeMap © OpenMapTiles, data from OpenStreetMap. People: ${[
+        credit: `Map: ${isBackup ? "Natural Earth" : "OpenFreeMap © OpenMapTiles, data from OpenStreetMap"}. People: ${[
           entries.some(({ found }) => found!.lines.some((line) => line.includes("2020 Census"))) && "2020 Census",
           entries.some(({ found }) => found!.isEstimate) && "GHS-POP, European Commission, CC BY 4.0",
         ]

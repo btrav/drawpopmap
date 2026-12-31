@@ -52,6 +52,8 @@ npm run trial 08                # compares the browser counter with those
 
 `python pipeline/borders.py` counts the people of that grid in each country and region (about 10 minutes, and 2 GB to download the first time), and `python pipeline/pick.py` writes `public/places/`, the borders and counts behind tapping a state, region or country, and adds the regions to the place search. Which regions a country has, and their names, are in `pipeline/regions.py`. Those files are small and in the repo. Run both again after either data set changes, or shared links will say that the data changed.
 
+`python pipeline/backup_map.py` writes `public/backup-map.bin`, a simple map from Natural Earth. The page only downloads it if OpenFreeMap doesn't answer, and then draws the map with it. To see it, block `tiles.openfreemap.org` in the browser's developer tools.
+
  After either data set changes, `npm run examples` counts the first screen's examples again. To see the result on the map, start the site with `VITE_DATA=all npm run dev`.
 
 These are estimates, made by spreading census totals over buildings seen by satellite. They are much less exact than US block counts, above all for small areas.
